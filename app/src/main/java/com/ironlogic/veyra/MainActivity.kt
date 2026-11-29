@@ -62,6 +62,7 @@ import com.ironlogic.veyra.data.video.VideoAccessPermission
 import com.ironlogic.veyra.data.video.VideoAccessState
 import com.ironlogic.veyra.data.video.VideoItem
 import com.ironlogic.veyra.data.video.VideoFolder
+import com.ironlogic.veyra.data.video.VideoDisplayFormatters
 import com.ironlogic.veyra.data.video.VideoHistoryEntry
 import com.ironlogic.veyra.data.video.VideoMemoryMark
 import com.ironlogic.veyra.data.video.VideoMemoryMarkStore
@@ -1224,7 +1225,20 @@ private fun VideoRow(
         VideoThumbnail(video, thumbnailRepository)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(video.displayName, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(formatDuration(video.durationMs), color = VeyraColors.muted, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(formatDuration(video.durationMs), color = VeyraColors.muted, fontSize = 12.sp)
+                VideoDisplayFormatters.fileSize(video.sizeBytes)?.let { size ->
+                    Text(size, color = VeyraColors.muted, fontSize = 12.sp)
+                }
+            }
+            VideoDisplayFormatters.folderPath(video.relativePath)?.let { folderPath ->
+                Text(
+                    folderPath,
+                    color = VeyraColors.muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
