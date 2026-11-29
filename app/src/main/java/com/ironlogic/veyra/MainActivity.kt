@@ -550,6 +550,14 @@ private fun LibraryContent(
         searchQuery = searchQuery,
         sortOrder = sortOrder,
     )
+    val recentVideos = if (activeFolderUri == null && searchQuery.isBlank()) {
+        VideoLibraryQuery.apply(
+            items = folderVideos,
+            sortOrder = VideoSortOrder.NEWEST_FIRST,
+        ).take(6)
+    } else {
+        emptyList()
+    }
     val activeRoot = folders.firstOrNull { it.uri == activeFolderRootUri }
     val activeDirectory = if (activeFolderUri != activeFolderRootUri && activeFolderRootUri != null) {
         directories.firstOrNull { it.uri == activeFolderUri && it.rootUri == activeFolderRootUri }
@@ -640,6 +648,22 @@ private fun LibraryContent(
                 onSortOrderChange = onSortOrderChange,
                 resultCount = visibleVideos.size,
             )
+        }
+        if (recentVideos.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTitle("Recently added")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(recentVideos, key = { it.contentUri }) { video ->
+                        VideoRow(
+                            video = video,
+                            thumbnailRepository = thumbnailRepository,
+                            modifier = Modifier.width(280.dp),
+                        ) { selected ->
+                            onOpenVideo(selected, visibleVideos)
+                        }
+                    }
+                }
+            }
         }
         when {
             accessState == VideoAccessState.NONE && folders.isEmpty() -> PermissionCard(onRequestPermission)
@@ -1185,10 +1209,11 @@ private fun EmptyLibraryCard(onRefresh: () -> Unit) {
 private fun VideoRow(
     video: VideoItem,
     thumbnailRepository: VideoThumbnailRepository,
+    modifier: Modifier = Modifier,
     onOpenVideo: (VideoItem) -> Unit,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .background(VeyraColors.surface, RoundedCornerShape(18.dp))
             .clickable { onOpenVideo(video) }
