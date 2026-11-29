@@ -127,4 +127,41 @@ class VideoPlaybackProgressStoreTest {
 
         assertEquals(second, VideoPlaybackProgressPolicy.mostRecent(listOf(first, second)))
     }
+    @Test
+    fun `recent unfinished progress is ordered newest first and ignores completed entries`() {
+        val oldest = VideoProgress(
+            contentUri = "content://video/oldest",
+            displayName = "Oldest.mp4",
+            positionMs = 5_000L,
+            durationMs = 100_000L,
+            lastUpdatedEpochMs = 100L,
+        )
+        val newest = VideoProgress(
+            contentUri = "content://video/newest",
+            displayName = "Newest.mp4",
+            positionMs = 30_000L,
+            durationMs = 100_000L,
+            lastUpdatedEpochMs = 300L,
+        )
+        val tied = VideoProgress(
+            contentUri = "content://video/tied",
+            displayName = "Tied.mp4",
+            positionMs = 10_000L,
+            durationMs = 100_000L,
+            lastUpdatedEpochMs = 250L,
+        )
+        val completed = VideoProgress(
+            contentUri = "content://video/completed",
+            displayName = "Completed.mp4",
+            positionMs = 100_000L,
+            durationMs = 100_000L,
+            lastUpdatedEpochMs = 400L,
+        )
+
+        assertEquals(
+            listOf(newest, tied, oldest),
+            VideoPlaybackProgressPolicy.recentUnfinished(listOf(oldest, completed, tied, newest)),
+        )
+    }
+
 }

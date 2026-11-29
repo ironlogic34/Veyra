@@ -8,6 +8,24 @@ class VideoPlaybackProgressStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
     /**
+     * Returns every unfinished video in most-recently-updated order for Continue Watching.
+     * Legacy single-video progress is migrated before the per-video entries are read.
+     */
+    fun readAll(): List<VideoProgress> {
+        val legacyUri = preferences.getString(KEY_URI, null)
+        if (legacyUri != null && preferences.getString(progressKey(legacyUri), null) == null) {
+            readLegacy(legacyUri)?.let(::writeStored)
+        }
+
+        val entries = preferences.all.asSequence()
+            .filter { (key, _) -> key.startsWith(KEY_VIDEO_PREFIX) }
+            .mapNotNull { (_, value) ->
+                (value as? String)?.let(VideoPlaybackProgressCodec::decode)
+            }
+        return VideoPlaybackProgressPolicy.recentUnfinished(entries.asIterable())
+    }
+
+    /**
      * Returns the most recently updated unfinished video, which drives Continue Watching.
      * Older per-video positions remain available through [read] with a video argument.
      */
@@ -206,18 +224,23 @@ object VideoPlaybackProgressCodec {
 }
 
 object VideoPlaybackProgressPolicy {
-    /** Picks the newest unfinished progress entry, with a stable tie-breaker. */
-    fun mostRecent(progresses: Iterable<VideoProgress>): VideoProgress? =
+    /** Returns all unfinished entries newest first, with a stable URI tie-breaker. */
+    fun recentUnfinished(progresses: Iterable<VideoProgress>): List<VideoProgress> =
         progresses.asSequence()
             .filter { progress ->
                 progress.contentUri.isNotBlank() &&
                     progress.lastUpdatedEpochMs >= 0L &&
                     VideoResumePolicy.shouldResume(progress.positionMs, progress.durationMs)
             }
-            .maxWithOrNull(
-                compareBy<VideoProgress> { it.lastUpdatedEpochMs }
-                    .thenBy { it.contentUri },
+            .sortedWith(
+                compareByDescending<VideoProgress> { it.lastUpdatedEpochMs }
+                    .thenByDescending { it.contentUri },
             )
+            .toList()
+
+    /** Picks the newest unfinished progress entry, with the same stable tie-breaker. */
+    fun mostRecent(progresses: Iterable<VideoProgress>): VideoProgress? =
+        recentUnfinished(progresses).firstOrNull()
 }
 
 data class VideoProgress(

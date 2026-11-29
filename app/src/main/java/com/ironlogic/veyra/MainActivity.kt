@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -79,6 +80,7 @@ import com.ironlogic.veyra.data.video.VideoLibraryRefreshPolicy
 import com.ironlogic.veyra.data.video.VideoLibraryRepository
 import com.ironlogic.veyra.data.video.VideoLibraryScanError
 import com.ironlogic.veyra.data.video.VideoPlaybackProgressStore
+import com.ironlogic.veyra.data.video.VideoProgress
 import com.ironlogic.veyra.data.video.VideoPlaybackSettingsStore
 import com.ironlogic.veyra.data.video.VideoSubtitleStore
 import com.ironlogic.veyra.data.video.VideoOrientationMode
@@ -150,7 +152,7 @@ private fun VeyraHome(resumeCount: Int) {
     var selectedVideo by remember { mutableStateOf<VideoItem?>(null) }
     var selectedVideoStartPositionMs by remember { mutableStateOf<Long?>(null) }
     var playbackQueue by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
-    var continueWatching by remember { mutableStateOf(progressStore.read()) }
+    var continueWatching by remember { mutableStateOf(emptyList<VideoProgress>()) }
     var history by remember { mutableStateOf(historyStore.read()) }
     var memoryMarks by remember { mutableStateOf(memoryMarkStore.readAll()) }
     var librarySortOrder by remember { mutableStateOf(librarySettingsStore.readSortOrder()) }
@@ -170,10 +172,8 @@ private fun VeyraHome(resumeCount: Int) {
         selectedVideo = availableQueue.firstOrNull { it.contentUri == video.contentUri } ?: video
     }
 
-    val resumeContinueWatching: () -> Unit = {
-        continueWatching?.let { progress ->
-            openVideo(progress.asVideoItem(), progress.positionMs)
-        }
+    val resumeContinueWatching: (VideoProgress) -> Unit = { progress ->
+        openVideo(progress.asVideoItem(), progress.positionMs)
     }
 
     val configuration = LocalConfiguration.current
@@ -244,6 +244,8 @@ private fun VeyraHome(resumeCount: Int) {
                         mediaStoreVideos = visibleMediaStoreVideos
                         folderVideos = folderResult.videos
                         videos = VideoLibraryMergePolicy.merge(mediaStoreVideos, folderVideos)
+                        val accessibleVideoUris = videos.mapTo(mutableSetOf()) { it.contentUri }
+                        continueWatching = progressStore.readAll().filter { it.contentUri in accessibleVideoUris }
                         val errors = listOfNotNull(localScanError) + folderResult.errors
                         scanError = errors.takeIf { it.isNotEmpty() }?.joinToString(" ")
                     } catch (cancelled: CancellationException) {
@@ -296,7 +298,8 @@ private fun VeyraHome(resumeCount: Int) {
             },
             initialPositionMs = selectedVideoStartPositionMs,
             onBack = {
-                continueWatching = progressStore.read()
+                val accessibleVideoUris = videos.mapTo(mutableSetOf()) { it.contentUri }
+                continueWatching = progressStore.readAll().filter { it.contentUri in accessibleVideoUris }
                 history = historyStore.read()
                 memoryMarks = memoryMarkStore.readAll()
                 selectedVideoStartPositionMs = null
@@ -432,8 +435,8 @@ private fun VeyraHome(resumeCount: Int) {
 @Composable
 private fun PhoneLibraryShell(
     content: @Composable () -> Unit,
-    progress: com.ironlogic.veyra.data.video.VideoProgress?,
-    onResumeContinueWatching: () -> Unit,
+    progresses: List<VideoProgress>,
+    onResumeContinueWatching: (VideoProgress) -> Unit,
     showContinueWatching: Boolean,
     sectionTitle: String,
     selectedDestination: VeyraDestination,
@@ -448,9 +451,8 @@ private fun PhoneLibraryShell(
     ) {
         Header()
         if (showContinueWatching) {
-            ContinueWatchingCard(
-                progress = progress,
-                modifier = Modifier.fillMaxWidth(),
+            ContinueWatchingSection(
+                progresses = progresses,
                 onResume = onResumeContinueWatching,
             )
         }
@@ -464,8 +466,8 @@ private fun PhoneLibraryShell(
 @Composable
 private fun TabletLibraryShell(
     content: @Composable () -> Unit,
-    progress: com.ironlogic.veyra.data.video.VideoProgress?,
-    onResumeContinueWatching: () -> Unit,
+    progresses: List<VideoProgress>,
+    onResumeContinueWatching: (VideoProgress) -> Unit,
     showContinueWatching: Boolean,
     sectionTitle: String,
     selectedDestination: VeyraDestination,
@@ -506,9 +508,8 @@ private fun TabletLibraryShell(
         ) {
             Header()
             if (showContinueWatching) {
-                ContinueWatchingCard(
-                    progress = progress,
-                    modifier = Modifier.fillMaxWidth(),
+                ContinueWatchingSection(
+                    progresses = progresses,
                     onResume = onResumeContinueWatching,
                 )
             }
@@ -1041,8 +1042,35 @@ private fun Header() {
 }
 
 @Composable
+private fun ContinueWatchingSection(
+    progresses: List<VideoProgress>,
+    onResume: (VideoProgress) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("CONTINUE WATCHING", color = VeyraColors.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        if (progresses.isEmpty()) {
+            ContinueWatchingCard(
+                progress = null,
+                modifier = Modifier.fillMaxWidth(),
+                onResume = {},
+            )
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(progresses, key = { it.contentUri }) { progress ->
+                    ContinueWatchingCard(
+                        progress = progress,
+                        modifier = Modifier.width(260.dp),
+                        onResume = { onResume(progress) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ContinueWatchingCard(
-    progress: com.ironlogic.veyra.data.video.VideoProgress?,
+    progress: VideoProgress?,
     modifier: Modifier = Modifier,
     onResume: () -> Unit,
 ) {
@@ -1055,7 +1083,6 @@ private fun ContinueWatchingCard(
         contentAlignment = Alignment.BottomStart,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("CONTINUE WATCHING", color = VeyraColors.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Text(
                 progress?.displayName ?: "Your next memory will appear here.",
                 color = Color.White,
