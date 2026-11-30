@@ -16,8 +16,8 @@ class VideoDisplayFormattersTest {
     @Test
     fun `elapsed positions retain hours and clamp negative values`() {
         assertEquals("0:00", VideoDisplayFormatters.elapsedTime(-1L))
-        assertEquals("83:45", VideoDisplayFormatters.elapsedTime(5_025_000L))
-        assertEquals("1:23:45", VideoDisplayFormatters.elapsedTime(5_025_000L + 3_600_000L))
+        assertEquals("1:23:45", VideoDisplayFormatters.elapsedTime(5_025_000L))
+        assertEquals("2:23:45", VideoDisplayFormatters.elapsedTime(5_025_000L + 3_600_000L))
     }
 
     @Test
