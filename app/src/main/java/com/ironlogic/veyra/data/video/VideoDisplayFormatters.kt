@@ -6,6 +6,24 @@ import java.util.Locale
 object VideoDisplayFormatters {
     private val SIZE_UNITS = listOf("B", "KB", "MB", "GB", "TB", "PB")
 
+    /** Shows a clock-style duration, using an explicit unknown label when metadata is absent. */
+    fun duration(durationMs: Long): String =
+        if (durationMs <= 0L) "Unknown" else elapsedTime(durationMs)
+
+    /** Formats a non-negative playback position, including an hours field for long videos. */
+    fun elapsedTime(positionMs: Long): String {
+        val totalSeconds = positionMs.coerceAtLeast(0L) / 1_000L
+        val seconds = totalSeconds % 60L
+        val minutes = (totalSeconds / 60L) % 60L
+        val hours = totalSeconds / 3_600L
+
+        return if (hours > 0L) {
+            String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.ROOT, "%d:%02d", totalSeconds / 60L, seconds)
+        }
+    }
+
     fun fileSize(bytes: Long): String? {
         if (bytes <= 0L) return null
 

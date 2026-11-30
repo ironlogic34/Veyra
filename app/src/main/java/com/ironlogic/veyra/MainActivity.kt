@@ -1226,7 +1226,7 @@ private fun VideoRow(
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(video.displayName, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(formatDuration(video.durationMs), color = VeyraColors.muted, fontSize = 12.sp)
+                Text(VideoDisplayFormatters.duration(video.durationMs), color = VeyraColors.muted, fontSize = 12.sp)
                 VideoDisplayFormatters.fileSize(video.sizeBytes)?.let { size ->
                     Text(size, color = VeyraColors.muted, fontSize = 12.sp)
                 }
@@ -1319,12 +1319,8 @@ private fun currentVideoAccess(context: Context): VideoAccessState {
     return VideoAccessPermission.resolve(Build.VERSION.SDK_INT, grantedPermissions)
 }
 
-private fun formatDuration(durationMs: Long): String {
-    val totalSeconds = durationMs / 1_000
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return "%d:%02d".format(minutes, seconds)
-}
+private fun formatDuration(durationMs: Long): String =
+    VideoDisplayFormatters.elapsedTime(durationMs)
 
 private object VeyraColors {
     val background = Color(0xFF111014)
