@@ -25,4 +25,12 @@ class VideoProgressWritePolicyTest {
         assertFalse(VideoProgressWritePolicy.shouldPersist(10_000L, 10_000L))
         assertFalse(VideoProgressWritePolicy.shouldPersist(-1L, 10_000L))
     }
+
+    @Test
+    fun `resume position is preserved until meaningful playback progress exists`() {
+        assertFalse(VideoProgressWritePolicy.shouldSaveResumePosition(-1L))
+        assertFalse(VideoProgressWritePolicy.shouldSaveResumePosition(0L))
+        assertFalse(VideoProgressWritePolicy.shouldSaveResumePosition(999L))
+        assertTrue(VideoProgressWritePolicy.shouldSaveResumePosition(1_000L))
+    }
 }

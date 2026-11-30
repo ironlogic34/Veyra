@@ -134,7 +134,9 @@ class VeyraPlaybackService : MediaSessionService() {
             historyStore.record(video, duration, duration)
             trackedPositionMs = duration
         } else {
-            progressStore.save(video, trackedPositionMs, duration)
+            if (VideoProgressWritePolicy.shouldSaveResumePosition(trackedPositionMs)) {
+                progressStore.save(video, trackedPositionMs, duration)
+            }
             historyStore.record(video, trackedPositionMs, duration)
         }
         lastSavedPositionMs = trackedPositionMs

@@ -65,6 +65,7 @@ import com.ironlogic.veyra.data.video.VideoItem
 import com.ironlogic.veyra.data.video.VideoQueuePolicy
 import com.ironlogic.veyra.data.video.VideoMemoryMarkStore
 import com.ironlogic.veyra.data.video.VideoPlaybackProgressStore
+import com.ironlogic.veyra.data.video.VideoProgressWritePolicy
 import com.ironlogic.veyra.data.video.VideoAutoResumePolicy
 import com.ironlogic.veyra.data.video.VideoPlaybackHistoryStore
 import com.ironlogic.veyra.data.video.VideoPlaybackSettingsStore
@@ -278,8 +279,13 @@ private fun ConnectedVideoPlayerScreen(
         val currentUri = player.currentMediaItem?.mediaId
         val currentVideo = queue.firstOrNull { it.contentUri == currentUri } ?: video
         val duration = player.duration.takeIf { it > 0L } ?: currentVideo.durationMs
-        progressStore.save(currentVideo, player.currentPosition, duration)
-        historyStore.record(currentVideo, player.currentPosition, duration)
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+        if (player.playbackState == Player.STATE_ENDED) {
+            progressStore.clear(currentVideo)
+        } else if (VideoProgressWritePolicy.shouldSaveResumePosition(positionMs)) {
+            progressStore.save(currentVideo, positionMs, duration)
+        }
+        historyStore.record(currentVideo, positionMs, duration)
         onBack()
     }
 
@@ -485,12 +491,15 @@ private fun ConnectedVideoPlayerScreen(
             player.removeListener(listener)
             val currentUri = player.currentMediaItem?.mediaId
             val currentVideo = queue.firstOrNull { it.contentUri == currentUri } ?: video
+            val duration = player.duration.takeIf { it > 0L } ?: currentVideo.durationMs
+            val positionMs = player.currentPosition.coerceAtLeast(0L)
             if (player.playbackState == Player.STATE_ENDED) {
                 progressStore.clear(currentVideo)
             } else {
-                val duration = player.duration.takeIf { it > 0L } ?: currentVideo.durationMs
-                progressStore.save(currentVideo, player.currentPosition, duration)
-                historyStore.record(currentVideo, player.currentPosition, duration)
+                if (VideoProgressWritePolicy.shouldSaveResumePosition(positionMs)) {
+                    progressStore.save(currentVideo, positionMs, duration)
+                }
+                historyStore.record(currentVideo, positionMs, duration)
             }
         }
     }
