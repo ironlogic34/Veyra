@@ -61,6 +61,7 @@ internal object VideoRelatedItems {
         path
             ?.replace('\\', '/')
             ?.split('/')
+            ?.map(String::trim)
             ?.filter(String::isNotBlank)
             ?.joinToString("/")
             ?.lowercase(Locale.ROOT)
