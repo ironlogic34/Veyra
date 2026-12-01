@@ -651,11 +651,11 @@ private fun ConnectedVideoPlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        formatPlaybackTime(if (isSeeking) seekPreviewMs else currentPositionMs),
+                        VideoDisplayFormatters.elapsedTime(if (isSeeking) seekPreviewMs else currentPositionMs),
                         color = Color.LightGray,
                         fontSize = 12.sp,
                     )
-                    Text(formatPlaybackTime(durationMs), color = Color.LightGray, fontSize = 12.sp)
+                    Text(VideoDisplayFormatters.elapsedTime(durationMs), color = Color.LightGray, fontSize = 12.sp)
                 }
                 Slider(
                     value = if (durationMs > 0L) {
@@ -799,8 +799,8 @@ private fun ConnectedVideoPlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(formatPlaybackTime(if (isSeeking) seekPreviewMs else currentPositionMs), color = Color.White, fontSize = 12.sp)
-                        Text(formatPlaybackTime(durationMs), color = Color.White, fontSize = 12.sp)
+                        Text(VideoDisplayFormatters.elapsedTime(if (isSeeking) seekPreviewMs else currentPositionMs), color = Color.White, fontSize = 12.sp)
+                        Text(VideoDisplayFormatters.elapsedTime(durationMs), color = Color.White, fontSize = 12.sp)
                     }
                     Slider(
                         value = if (durationMs > 0L) {
@@ -1111,7 +1111,7 @@ private fun ConnectedVideoPlayerScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    Text(formatPlaybackTime(mark.positionMs), fontWeight = FontWeight.SemiBold)
+                                    Text(VideoDisplayFormatters.elapsedTime(mark.positionMs), fontWeight = FontWeight.SemiBold)
                                     if (mark.note.isNotBlank()) Text(mark.note, fontSize = 12.sp)
                                     mark.mood?.let { Text(it, fontSize = 11.sp) }
                                 }
@@ -1158,7 +1158,7 @@ private fun ConnectedVideoPlayerScreen(
             title = { Text("Save this moment") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("At ${formatPlaybackTime(player.currentPosition)}")
+                    Text("At ${VideoDisplayFormatters.elapsedTime(player.currentPosition)}")
                     TextField(
                         value = memoryMarkNote,
                         onValueChange = { memoryMarkNote = it },
@@ -1291,18 +1291,6 @@ private fun querySubtitleDisplayName(context: Context, uri: Uri): String {
     return queriedName?.takeIf { it.isNotBlank() }
         ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.isNotBlank() }
         ?: "subtitle"
-}
-
-private fun formatPlaybackTime(positionMs: Long): String {
-    val totalSeconds = positionMs.coerceAtLeast(0L) / 1_000L
-    val seconds = totalSeconds % 60L
-    val minutes = (totalSeconds / 60L) % 60L
-    val hours = totalSeconds / 3_600L
-    return if (hours > 0L) {
-        "%d:%02d:%02d".format(hours, minutes, seconds)
-    } else {
-        "%d:%02d".format(totalSeconds / 60L, seconds)
-    }
 }
 
 private fun VideoRepeatMode.toPlayerRepeatMode(): Int = when (this) {
