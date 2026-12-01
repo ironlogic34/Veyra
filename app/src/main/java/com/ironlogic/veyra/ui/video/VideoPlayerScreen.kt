@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -27,6 +29,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Slider
@@ -62,6 +67,7 @@ import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.ironlogic.veyra.data.video.VideoItem
+import com.ironlogic.veyra.data.video.VideoDisplayFormatters
 import com.ironlogic.veyra.data.video.VideoQueuePolicy
 import com.ironlogic.veyra.data.video.VideoMemoryMarkStore
 import com.ironlogic.veyra.data.video.VideoPlaybackProgressStore
@@ -93,6 +99,7 @@ fun VideoPlayerScreen(
     isTabletLandscape: Boolean,
     subtitleStore: VideoSubtitleStore,
     memoryMarkStore: VideoMemoryMarkStore,
+    relatedVideos: List<VideoItem> = emptyList(),
     initialPositionMs: Long? = null,
     onBack: () -> Unit,
 ) {
@@ -158,6 +165,7 @@ fun VideoPlayerScreen(
             isTabletLandscape = isTabletLandscape,
             subtitleStore = subtitleStore,
             memoryMarkStore = memoryMarkStore,
+            relatedVideos = relatedVideos,
             initialPositionMs = initialPositionMs,
             onBack = onBack,
         )
@@ -177,6 +185,7 @@ private fun ConnectedVideoPlayerScreen(
     isTabletLandscape: Boolean,
     subtitleStore: VideoSubtitleStore,
     memoryMarkStore: VideoMemoryMarkStore,
+    relatedVideos: List<VideoItem>,
     initialPositionMs: Long? = null,
     onBack: () -> Unit,
 ) {
@@ -263,6 +272,7 @@ private fun ConnectedVideoPlayerScreen(
     }
     var showSleepTimerDialog by remember(video.contentUri) { mutableStateOf(false) }
     var showQueueDialog by remember(video.contentUri) { mutableStateOf(false) }
+    var showRelatedPanel by remember(video.contentUri) { mutableStateOf(false) }
     var queueMessage by remember(video.contentUri) { mutableStateOf<String?>(null) }
     var controlsLocked by remember(video.contentUri) { mutableStateOf(false) }
     var playbackError by remember(video.contentUri) { mutableStateOf<String?>(null) }
@@ -337,23 +347,26 @@ private fun ConnectedVideoPlayerScreen(
         controlsVisible = true
     }
 
-    fun enqueueNext(item: VideoItem) {
+    fun enqueueNext(item: VideoItem): Boolean {
         val currentIndex = player.currentMediaItemIndex
         if (currentIndex < 0) {
             queueMessage = "The current playback queue is unavailable."
             controlsVisible = true
-            return
+            return false
         }
         val currentUri = player.currentMediaItem?.mediaId ?: video.contentUri
         val updatedQueue = VideoQueuePolicy.playNext(queue, currentUri, item)
         if (updatedQueue == queue) {
+            val currentQueueIndex = queue.indexOfFirst { it.contentUri == currentUri }
+            val isAlreadyNext = currentQueueIndex >= 0 &&
+                queue.getOrNull(currentQueueIndex + 1)?.contentUri == item.contentUri
             queueMessage = when {
                 item.contentUri == currentUri -> "This video is already playing."
-                queue.none { it.contentUri == currentUri } -> "The current video is missing from the queue."
+                currentQueueIndex < 0 -> "The current video is missing from the queue."
                 else -> "This video is already next."
             }
             controlsVisible = true
-            return
+            return isAlreadyNext
         }
 
         val existingIndex = (0 until player.mediaItemCount).firstOrNull { index ->
@@ -365,7 +378,7 @@ private fun ConnectedVideoPlayerScreen(
         if (updatedCurrentIndex < 0) {
             queueMessage = "Playback changed before the queue could update."
             controlsVisible = true
-            return
+            return false
         }
         val insertionIndex = (updatedCurrentIndex + 1).coerceIn(0, player.mediaItemCount)
         player.addMediaItem(
@@ -374,6 +387,22 @@ private fun ConnectedVideoPlayerScreen(
         )
         onQueueChange(updatedQueue)
         queueMessage = "${item.displayName} will play next."
+        controlsVisible = true
+        return true
+    }
+
+    fun playRelated(item: VideoItem) {
+        val currentUri = player.currentMediaItem?.mediaId ?: video.contentUri
+        if (item.contentUri == currentUri) {
+            showRelatedPanel = false
+            return
+        }
+        if (!enqueueNext(item)) return
+
+        player.seekToNextMediaItem()
+        player.playWhenReady = true
+        queueMessage = null
+        showRelatedPanel = false
         controlsVisible = true
     }
 
@@ -410,11 +439,13 @@ private fun ConnectedVideoPlayerScreen(
     }
 
     BackHandler {
-        if (controlsLocked) {
-            controlsLocked = false
-            controlsVisible = true
-        } else {
-            saveAndExit()
+        when {
+            showRelatedPanel -> showRelatedPanel = false
+            controlsLocked -> {
+                controlsLocked = false
+                controlsVisible = true
+            }
+            else -> saveAndExit()
         }
     }
 
@@ -540,6 +571,11 @@ private fun ConnectedVideoPlayerScreen(
             ) {
                 Button(onClick = ::saveAndExit) { Text("Back") }
                 Button(onClick = { queueMessage = null; showQueueDialog = true }) { Text("Queue (${queue.size})") }
+                if (relatedVideos.isNotEmpty()) {
+                    Button(onClick = { showRelatedPanel = !showRelatedPanel }) {
+                        Text("Related (${relatedVideos.size})")
+                    }
+                }
             }
             Row(
                 modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
@@ -563,6 +599,7 @@ private fun ConnectedVideoPlayerScreen(
                     Text("Repeat: ${repeatMode.label}")
                 }
                 Button(onClick = {
+                    showRelatedPanel = false
                     controlsLocked = true
                     controlsVisible = false
                 }) {
@@ -706,6 +743,7 @@ private fun ConnectedVideoPlayerScreen(
                     }
                     TextButton(
                         onClick = {
+                            showRelatedPanel = false
                             controlsLocked = true
                             controlsVisible = false
                         },
@@ -735,6 +773,11 @@ private fun ConnectedVideoPlayerScreen(
                         }
                         TextButton(onClick = { queueMessage = null; showQueueDialog = true }) {
                             Text("Queue")
+                        }
+                        if (relatedVideos.isNotEmpty()) {
+                            TextButton(onClick = { showRelatedPanel = true }) {
+                                Text("Related")
+                            }
                         }
                         if (selectedSubtitle != null) {
                             TextButton(
@@ -872,6 +915,18 @@ private fun ConnectedVideoPlayerScreen(
             }
         }
 
+        if (isTabletLandscape && showRelatedPanel && !controlsLocked) {
+            TabletRelatedVideosPanel(
+                videos = relatedVideos,
+                onDismiss = { showRelatedPanel = false },
+                onSelect = ::playRelated,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(320.dp)
+                    .fillMaxHeight(),
+            )
+        }
+
         playbackError?.let { message ->
             Box(
                 modifier = Modifier
@@ -898,6 +953,14 @@ private fun ConnectedVideoPlayerScreen(
                 }
             }
         }
+    }
+
+    if (!isTabletLandscape && showRelatedPanel) {
+        PhoneRelatedVideosSheet(
+            videos = relatedVideos,
+            onDismiss = { showRelatedPanel = false },
+            onSelect = ::playRelated,
+        )
     }
 
     if (showQueueDialog) {
@@ -1256,4 +1319,119 @@ private fun VideoOrientationMode.toRequestedOrientation(): Int = when (this) {
 private fun VideoResizeMode.toPlayerViewResizeMode(): Int = when (this) {
     VideoResizeMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
     VideoResizeMode.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+}
+
+
+@Composable
+private fun TabletRelatedVideosPanel(
+    videos: List<VideoItem>,
+    onDismiss: () -> Unit,
+    onSelect: (VideoItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .background(
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                RoundedCornerShape(24.dp),
+            )
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Related videos", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+        RelatedVideosList(videos = videos, onSelect = onSelect, modifier = Modifier.weight(1f))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhoneRelatedVideosSheet(
+    videos: List<VideoItem>,
+    onDismiss: () -> Unit,
+    onSelect: (VideoItem) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Related videos", style = MaterialTheme.typography.titleLarge)
+                TextButton(onClick = onDismiss) { Text("Close") }
+            }
+            RelatedVideosList(
+                videos = videos,
+                onSelect = onSelect,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RelatedVideosList(
+    videos: List<VideoItem>,
+    onSelect: (VideoItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (videos.isEmpty()) {
+        Box(
+            modifier = modifier.fillMaxWidth().padding(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("No related videos were found in your local library.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    } else {
+        LazyColumn(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(videos, key = VideoItem::contentUri) { item ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                            RoundedCornerShape(14.dp),
+                        )
+                        .clickable { onSelect(item) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        item.displayName,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    val folder = VideoDisplayFormatters.folderPath(item.relativePath) ?: "Local library"
+                    Text(
+                        "${VideoDisplayFormatters.duration(item.durationMs)} · $folder",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
 }
