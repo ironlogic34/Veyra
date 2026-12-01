@@ -59,7 +59,7 @@ internal object VideoRelatedItems {
 
     private fun normalizeFolder(path: String?): String? =
         path
-            ?.replace('\\\\', '/')
+            ?.replace('\\', '/')
             ?.split('/')
             ?.filter(String::isNotBlank)
             ?.joinToString("/")
