@@ -18,6 +18,7 @@ class VideoLibraryRepository(
         val projection = buildList {
             add(MediaStore.Video.Media._ID)
             add(MediaStore.Video.Media.DISPLAY_NAME)
+            add(MediaStore.MediaColumns.MIME_TYPE)
             add(MediaStore.Video.Media.DURATION)
             add(MediaStore.Video.Media.SIZE)
             add(MediaStore.Video.Media.DATE_ADDED)
@@ -48,6 +49,7 @@ class VideoLibraryRepository(
             currentCoroutineContext().ensureActive()
             val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
             val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+            val mimeTypeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
             val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
             val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
             val addedColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
@@ -66,6 +68,7 @@ class VideoLibraryRepository(
                     id = contentUri,
                     contentUri = contentUri,
                     displayName = VideoMediaStoreMetadataPolicy.displayName(cursor.getString(nameColumn)),
+                    mimeType = cursor.getString(mimeTypeColumn)?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() },
                     durationMs = VideoMediaStoreMetadataPolicy.nonNegative(cursor.getLong(durationColumn)),
                     sizeBytes = VideoMediaStoreMetadataPolicy.nonNegative(cursor.getLong(sizeColumn)),
                     addedEpochSeconds = VideoMediaStoreMetadataPolicy.nonNegative(cursor.getLong(addedColumn)),
@@ -97,4 +100,5 @@ data class VideoItem(
     val sourceFolderUris: Set<String> = emptySet(),
     val sourceDirectoryUris: Set<String> = emptySet(),
     val relativePath: String? = null,
+    val mimeType: String? = null,
 )
