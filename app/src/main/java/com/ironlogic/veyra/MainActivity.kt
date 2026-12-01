@@ -86,6 +86,7 @@ import com.ironlogic.veyra.data.video.VideoPlaybackSettingsStore
 import com.ironlogic.veyra.data.video.VideoSubtitleStore
 import com.ironlogic.veyra.data.video.VideoOrientationMode
 import com.ironlogic.veyra.data.video.VideoRepeatMode
+import com.ironlogic.veyra.data.video.VideoRelatedItems
 import com.ironlogic.veyra.data.video.VideoThumbnailRepository
 import com.ironlogic.veyra.data.video.asVideoItem
 import java.text.DateFormat
@@ -283,8 +284,13 @@ private fun VeyraHome(resumeCount: Int) {
     }
 
     selectedVideo?.let { video ->
+        val relatedVideos = remember(video.contentUri, videos) {
+            val libraryVideo = videos.firstOrNull { it.contentUri == video.contentUri } ?: video
+            VideoRelatedItems.select(libraryVideo, videos)
+        }
         VideoPlayerScreen(
             video = video,
+            relatedVideos = relatedVideos,
             progressStore = progressStore,
             historyStore = historyStore,
             settingsStore = playbackSettingsStore,
