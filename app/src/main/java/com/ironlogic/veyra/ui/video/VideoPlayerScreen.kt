@@ -35,6 +35,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -713,7 +714,10 @@ private fun ConnectedVideoPlayerScreen(
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xD9161920), RoundedCornerShape(22.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -752,7 +756,13 @@ private fun ConnectedVideoPlayerScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xE8171920), RoundedCornerShape(26.dp))
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -808,6 +818,11 @@ private fun ConnectedVideoPlayerScreen(
                         } else {
                             0f
                         },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                        ),
                         onValueChange = { fraction ->
                             isSeeking = true
                             seekPreviewMs = (fraction * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
@@ -1331,7 +1346,10 @@ private fun TabletRelatedVideosPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Related videos", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Related videos", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                Text("${videos.size} videos from your library", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
             TextButton(onClick = onDismiss) { Text("Close") }
         }
         RelatedVideosList(videos = videos, onSelect = onSelect, modifier = Modifier.weight(1f))
@@ -1363,7 +1381,10 @@ private fun PhoneRelatedVideosSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Related videos", style = MaterialTheme.typography.titleLarge)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Related videos", style = MaterialTheme.typography.titleLarge)
+                    Text("${videos.size} videos from your library", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 TextButton(onClick = onDismiss) { Text("Close") }
             }
             RelatedVideosList(
@@ -1412,8 +1433,14 @@ private fun RelatedVideosList(
                         maxLines = 1,
                     )
                     val folder = VideoDisplayFormatters.folderPath(item.relativePath) ?: "Local library"
+                    val size = VideoDisplayFormatters.fileSize(item.sizeBytes)
+                    val metadata = listOfNotNull(
+                        VideoDisplayFormatters.duration(item.durationMs).takeIf { it != "Unknown" },
+                        size,
+                        folder,
+                    ).joinToString(" · ").ifBlank { "Local library" }
                     Text(
-                        "${VideoDisplayFormatters.duration(item.durationMs)} · $folder",
+                        metadata,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         maxLines = 1,
