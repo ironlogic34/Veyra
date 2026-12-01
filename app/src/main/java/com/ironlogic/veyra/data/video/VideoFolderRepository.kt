@@ -220,6 +220,8 @@ class VideoFolderRepository(
                                 sourceDirectoryUris = existing.sourceDirectoryUris + directory.ancestorUris,
                                 relativePath = existing.relativePath?.takeIf { it.isNotBlank() }
                                     ?: directory.relativePath,
+                                mimeType = existing.mimeType?.takeIf { it.isNotBlank() }
+                                    ?: child.type?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() },
                             )
                         } else {
                             val name = child.name?.takeIf { it.isNotBlank() } ?: "Untitled video"
@@ -235,6 +237,7 @@ class VideoFolderRepository(
                                 sourceFolderUris = setOf(folderUri),
                                 sourceDirectoryUris = directory.ancestorUris,
                                 relativePath = directory.relativePath,
+                                mimeType = child.type?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() },
                             )
                         }
                     }
