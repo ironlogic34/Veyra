@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -567,61 +569,71 @@ private fun ConnectedVideoPlayerScreen(
 
         if (isTabletLandscape && !controlsLocked) {
             Row(
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(16.dp)
+                    .background(Color(0xD9161920), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Button(onClick = ::saveAndExit) { Text("Back") }
-                Button(onClick = { queueMessage = null; showQueueDialog = true }) { Text("Queue (${queue.size})") }
+                TextButton(onClick = ::saveAndExit) { Text("Back") }
+                TextButton(onClick = { queueMessage = null; showQueueDialog = true }) {
+                    Text("Queue (${queue.size})")
+                }
                 if (relatedVideos.isNotEmpty()) {
-                    Button(onClick = { showRelatedPanel = !showRelatedPanel }) {
+                    TextButton(onClick = { showRelatedPanel = !showRelatedPanel }) {
                         Text("Related (${relatedVideos.size})")
                     }
                 }
             }
-            Row(
-                modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+                    .background(Color(0xD9161920), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
-                Button(onClick = { subtitlePicker.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream")) }) {
-                    Text("Subtitles")
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(
+                        onClick = {
+                            subtitlePicker.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream"))
+                        },
+                    ) { Text("Subtitles") }
+                    TextButton(onClick = { showSleepTimerDialog = true }) {
+                        Text(sleepTimerLabel(sleepTimerRemainingMs))
+                    }
+                    TextButton(onClick = { showMemoryMarksDialog = true }) {
+                        Text("Marks (${memoryMarks.size})")
+                    }
+                    TextButton(
+                        onClick = {
+                            repeatMode = repeatMode.next()
+                            settingsStore.writeRepeatMode(repeatMode)
+                        },
+                    ) { Text("Repeat: ${repeatMode.label}") }
                 }
-                Button(onClick = { showSleepTimerDialog = true }) {
-                    Text(sleepTimerLabel(sleepTimerRemainingMs))
-                }
-                Button(onClick = { showMemoryMarksDialog = true }) {
-                    Text("Marks (${memoryMarks.size})")
-                }
-                Button(
-                    onClick = {
-                        repeatMode = repeatMode.next()
-                        settingsStore.writeRepeatMode(repeatMode)
-                    },
-                ) {
-                    Text("Repeat: ${repeatMode.label}")
-                }
-                Button(onClick = {
-                    showRelatedPanel = false
-                    controlsLocked = true
-                    controlsVisible = false
-                }) {
-                    Text("Lock")
-                }
-                if (selectedSubtitle != null) {
-                    Button(onClick = {
-                        val previousUri = selectedSubtitle?.uri
-                        subtitleStore.clear(video.contentUri)
-                        applySubtitle(null)
-                        releasePersistedSubtitleAccess(context, previousUri)
-                        subtitleMessage = "Subtitles off"
-                    }) { Text("Off") }
-                }
-                Button(
-                    onClick = {
-                        resizeMode = resizeMode.next()
-                        settingsStore.writeResizeMode(resizeMode)
-                    },
-                ) {
-                    Text("Aspect: ${resizeMode.label}")
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = {
+                        showRelatedPanel = false
+                        controlsLocked = true
+                        controlsVisible = false
+                    }) { Text("Lock") }
+                    if (selectedSubtitle != null) {
+                        TextButton(onClick = {
+                            val previousUri = selectedSubtitle?.uri
+                            subtitleStore.clear(video.contentUri)
+                            applySubtitle(null)
+                            releasePersistedSubtitleAccess(context, previousUri)
+                            subtitleMessage = "Subtitles off"
+                        }) { Text("Off") }
+                    }
+                    TextButton(
+                        onClick = {
+                            resizeMode = resizeMode.next()
+                            settingsStore.writeResizeMode(resizeMode)
+                        },
+                    ) { Text("Aspect: ${resizeMode.label}") }
                 }
             }
             subtitleMessage?.let {
@@ -664,6 +676,11 @@ private fun ConnectedVideoPlayerScreen(
                     } else {
                         0f
                     },
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+                    ),
                     onValueChange = { fraction ->
                         isSeeking = true
                         seekPreviewMs = (fraction * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
@@ -764,7 +781,9 @@ private fun ConnectedVideoPlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -800,7 +819,6 @@ private fun ConnectedVideoPlayerScreen(
                                 },
                             ) { Text("Off") }
                         }
-                        Spacer(modifier = Modifier.weight(1f))
                     }
                     subtitleMessage?.let {
                         Text(it, color = Color.White, fontSize = 12.sp)
@@ -819,9 +837,9 @@ private fun ConnectedVideoPlayerScreen(
                             0f
                         },
                         colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
                         ),
                         onValueChange = { fraction ->
                             isSeeking = true
