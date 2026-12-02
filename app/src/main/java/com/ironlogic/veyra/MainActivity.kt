@@ -13,12 +13,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1250,15 +1250,18 @@ private fun VideoRow(
             .fillMaxWidth()
             .background(VeyraColors.surface, RoundedCornerShape(18.dp))
             .clickable { onOpenVideo(video) }
-            .padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         VideoThumbnail(video, thumbnailRepository)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(video.displayName, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(video.displayName, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(VideoDisplayFormatters.duration(video.durationMs), color = VeyraColors.muted, fontSize = 12.sp)
+                Text(VideoDisplayFormatters.duration(video.durationMs), color = VeyraColors.accent, fontSize = 12.sp)
                 VideoDisplayFormatters.fileSize(video.sizeBytes)?.let { size ->
                     Text(size, color = VeyraColors.muted, fontSize = 12.sp)
                 }
@@ -1281,22 +1284,37 @@ private fun VideoThumbnail(video: VideoItem, repository: VideoThumbnailRepositor
         value = repository.load(video)
     }
 
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap!!.asImageBitmap(),
-            contentDescription = video.displayName,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .width(76.dp)
-                .height(52.dp),
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .width(76.dp)
-                .height(52.dp)
-                .background(VeyraColors.thumbnail, RoundedCornerShape(12.dp)),
-        )
+    Box(
+        modifier = Modifier
+            .width(104.dp)
+            .height(68.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(VeyraColors.thumbnail),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap!!.asImageBitmap(),
+                contentDescription = video.displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text("▶", color = VeyraColors.accent, fontSize = 20.sp)
+        }
+        VideoDisplayFormatters.duration(video.durationMs)
+            .takeIf { it != "Unknown" }
+            ?.let { duration ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .background(Color(0xD9111014), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                ) {
+                    Text(duration, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
     }
 }
 
