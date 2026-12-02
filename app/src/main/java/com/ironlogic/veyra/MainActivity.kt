@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -465,8 +467,9 @@ private fun PhoneLibraryShell(
             )
         }
         SectionTitle(sectionTitle)
-        content()
-        Spacer(modifier = Modifier.weight(1f))
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            content()
+        }
         FloatingDock(selectedDestination, onDestinationSelected)
     }
 }
@@ -522,7 +525,9 @@ private fun TabletLibraryShell(
                 )
             }
             SectionTitle(sectionTitle)
-            content()
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                content()
+            }
         }
     }
 }
@@ -967,7 +972,9 @@ private fun SettingsContent(settingsStore: VideoPlaybackSettingsStore) {
     var repeatMode by remember { mutableStateOf(settingsStore.readRepeatMode()) }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         PreferenceCard(
