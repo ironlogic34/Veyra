@@ -24,6 +24,14 @@ object VideoDisplayFormatters {
         }
     }
 
+    /** Returns saved playback progress as a clamped fraction, or null when duration is unknown. */
+    fun progressFraction(positionMs: Long, durationMs: Long): Float? {
+        if (durationMs <= 0L) return null
+        return (positionMs.toDouble() / durationMs.toDouble())
+            .coerceIn(0.0, 1.0)
+            .toFloat()
+    }
+
     fun fileSize(bytes: Long): String? {
         if (bytes <= 0L) return null
 

@@ -32,6 +32,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -891,7 +892,7 @@ private fun HistoryContent(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(entry.displayName, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(
                             "Last played " + formatHistoryDate(entry.lastPlayedEpochMs),
@@ -907,6 +908,14 @@ private fun HistoryContent(
                             color = VeyraColors.accent,
                             fontSize = 12.sp,
                         )
+                        VideoDisplayFormatters.progressFraction(entry.positionMs, entry.durationMs)?.let { progress ->
+                            LinearProgressIndicator(
+                                progress = progress,
+                                modifier = Modifier.fillMaxWidth(),
+                                color = VeyraColors.accent,
+                                trackColor = VeyraColors.thumbnail,
+                            )
+                        }
                     }
                     TextButton(onClick = { onOpenVideo(entry) }) { Text("Open") }
                 }
@@ -1126,6 +1135,16 @@ private fun ContinueWatchingCard(
                 color = VeyraColors.muted,
                 fontSize = 13.sp,
             )
+            progress?.let { item ->
+                VideoDisplayFormatters.progressFraction(item.positionMs, item.durationMs)?.let { fraction ->
+                    LinearProgressIndicator(
+                        progress = fraction,
+                        modifier = Modifier.fillMaxWidth(),
+                        color = VeyraColors.accent,
+                        trackColor = VeyraColors.thumbnail,
+                    )
+                }
+            }
         }
     }
 }
