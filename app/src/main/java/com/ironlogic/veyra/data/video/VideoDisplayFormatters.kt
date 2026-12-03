@@ -32,6 +32,10 @@ object VideoDisplayFormatters {
             .toFloat()
     }
 
+    /** Returns a whole-number watched percentage, or null when duration is unknown. */
+    fun progressPercent(positionMs: Long, durationMs: Long): Int? =
+        progressFraction(positionMs, durationMs)?.let { (it * 100f).toInt() }
+
     fun fileSize(bytes: Long): String? {
         if (bytes <= 0L) return null
 
