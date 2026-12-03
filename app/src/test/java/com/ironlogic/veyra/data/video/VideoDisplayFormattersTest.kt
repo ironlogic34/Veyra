@@ -30,6 +30,14 @@ class VideoDisplayFormattersTest {
     }
 
     @Test
+    fun `progress percentages clamp and omit unknown durations`() {
+        assertEquals(50, VideoDisplayFormatters.progressPercent(50L, 100L))
+        assertEquals(0, VideoDisplayFormatters.progressPercent(-10L, 100L))
+        assertEquals(100, VideoDisplayFormatters.progressPercent(150L, 100L))
+        assertNull(VideoDisplayFormatters.progressPercent(50L, 0L))
+    }
+
+    @Test
     fun `file sizes use readable binary units`() {
         assertEquals("512 B", VideoDisplayFormatters.fileSize(512L))
         assertEquals("1.0 KB", VideoDisplayFormatters.fileSize(1_024L))
