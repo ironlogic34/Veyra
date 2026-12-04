@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -498,18 +499,18 @@ private fun TabletLibraryShell(
             Text("VEYRA", color = VeyraColors.accent, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
             Text(
                 "Library",
-                modifier = Modifier.clickable { onDestinationSelected(VeyraDestination.LIBRARY) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable { onDestinationSelected(VeyraDestination.LIBRARY) },
                 color = if (selectedDestination == VeyraDestination.LIBRARY) Color.White else VeyraColors.muted,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
                 "History",
-                modifier = Modifier.clickable { onDestinationSelected(VeyraDestination.HISTORY) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable { onDestinationSelected(VeyraDestination.HISTORY) },
                 color = if (selectedDestination == VeyraDestination.HISTORY) VeyraColors.accent else VeyraColors.muted,
             )
             Text(
                 "Settings",
-                modifier = Modifier.clickable { onDestinationSelected(VeyraDestination.SETTINGS) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable { onDestinationSelected(VeyraDestination.SETTINGS) },
                 color = if (selectedDestination == VeyraDestination.SETTINGS) VeyraColors.accent else VeyraColors.muted,
             )
         }
@@ -913,6 +914,9 @@ private fun HistoryContent(
                             color = VeyraColors.accent,
                             fontSize = 12.sp,
                         )
+                        VideoDisplayFormatters.progressPercent(entry.positionMs, entry.durationMs)?.let { percent ->
+                            Text("$"+"percent% watched", color = VeyraColors.muted, fontSize = 11.sp)
+                        }
                         VideoDisplayFormatters.progressFraction(entry.positionMs, entry.durationMs)?.let { progress ->
                             LinearProgressIndicator(
                                 progress = progress,
@@ -1067,8 +1071,11 @@ private fun SettingChoice(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) VeyraColors.accent.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(onClick = onSelect)
-            .padding(vertical = 4.dp),
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -1143,6 +1150,9 @@ private fun ContinueWatchingCard(
                 fontSize = 13.sp,
             )
             progress?.let { item ->
+                VideoDisplayFormatters.progressPercent(item.positionMs, item.durationMs)?.let { percent ->
+                    Text("$"+"percent% watched", color = VeyraColors.muted, fontSize = 11.sp)
+                }
                 VideoDisplayFormatters.progressFraction(item.positionMs, item.durationMs)?.let { fraction ->
                     LinearProgressIndicator(
                         progress = fraction,
@@ -1250,6 +1260,7 @@ private fun VideoRow(
             .fillMaxWidth()
             .background(VeyraColors.surface, RoundedCornerShape(18.dp))
             .clickable { onOpenVideo(video) }
+            .heightIn(min = 84.dp)
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
