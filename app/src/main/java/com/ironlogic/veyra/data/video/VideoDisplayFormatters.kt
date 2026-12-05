@@ -36,6 +36,10 @@ object VideoDisplayFormatters {
     fun progressPercent(positionMs: Long, durationMs: Long): Int? =
         progressFraction(positionMs, durationMs)?.let { (it * 100f).toInt() }
 
+    /** Returns a ready-to-display watched label, or null when duration is unknown. */
+    fun watchedLabel(positionMs: Long, durationMs: Long): String? =
+        progressPercent(positionMs, durationMs)?.let { "$it% watched" }
+
     fun fileSize(bytes: Long): String? {
         if (bytes <= 0L) return null
 
