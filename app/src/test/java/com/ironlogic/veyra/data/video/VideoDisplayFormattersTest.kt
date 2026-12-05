@@ -38,6 +38,14 @@ class VideoDisplayFormattersTest {
     }
 
     @Test
+    fun `watched labels include the percentage and omit unknown durations`() {
+        assertEquals("50% watched", VideoDisplayFormatters.watchedLabel(50L, 100L))
+        assertEquals("0% watched", VideoDisplayFormatters.watchedLabel(-10L, 100L))
+        assertEquals("100% watched", VideoDisplayFormatters.watchedLabel(150L, 100L))
+        assertNull(VideoDisplayFormatters.watchedLabel(50L, 0L))
+    }
+
+    @Test
     fun `file sizes use readable binary units`() {
         assertEquals("512 B", VideoDisplayFormatters.fileSize(512L))
         assertEquals("1.0 KB", VideoDisplayFormatters.fileSize(1_024L))
