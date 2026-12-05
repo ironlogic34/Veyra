@@ -9,12 +9,11 @@ object VideoSeekPolicy {
         if (!canSeek(durationMs)) return null
 
         val current = currentPositionMs.coerceIn(0L, durationMs)
-        if (offsetMs > 0L && current > durationMs - offsetMs.coerceAtMost(durationMs)) {
-            return durationMs
+        return when {
+            offsetMs >= 0L && offsetMs >= durationMs - current -> durationMs
+            offsetMs == Long.MIN_VALUE -> 0L
+            offsetMs < 0L && -offsetMs >= current -> 0L
+            else -> current + offsetMs
         }
-        if (offsetMs < 0L && (offsetMs == Long.MIN_VALUE || current < -offsetMs)) {
-            return 0L
-        }
-        return (current + offsetMs).coerceIn(0L, durationMs)
     }
 }
