@@ -914,8 +914,8 @@ private fun HistoryContent(
                             color = VeyraColors.accent,
                             fontSize = 12.sp,
                         )
-                        VideoDisplayFormatters.progressPercent(entry.positionMs, entry.durationMs)?.let { percent ->
-                            Text("$"+"percent% watched", color = VeyraColors.muted, fontSize = 11.sp)
+                        VideoDisplayFormatters.watchedLabel(entry.positionMs, entry.durationMs)?.let { label ->
+                            Text(label, color = VeyraColors.muted, fontSize = 11.sp)
                         }
                         VideoDisplayFormatters.progressFraction(entry.positionMs, entry.durationMs)?.let { progress ->
                             LinearProgressIndicator(
@@ -1150,8 +1150,8 @@ private fun ContinueWatchingCard(
                 fontSize = 13.sp,
             )
             progress?.let { item ->
-                VideoDisplayFormatters.progressPercent(item.positionMs, item.durationMs)?.let { percent ->
-                    Text("$"+"percent% watched", color = VeyraColors.muted, fontSize = 11.sp)
+                VideoDisplayFormatters.watchedLabel(item.positionMs, item.durationMs)?.let { label ->
+                    Text(label, color = VeyraColors.muted, fontSize = 11.sp)
                 }
                 VideoDisplayFormatters.progressFraction(item.positionMs, item.durationMs)?.let { fraction ->
                     LinearProgressIndicator(
