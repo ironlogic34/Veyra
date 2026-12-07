@@ -72,6 +72,7 @@ import androidx.media3.ui.PlayerView
 import com.ironlogic.veyra.data.video.VideoItem
 import com.ironlogic.veyra.data.video.VideoDisplayFormatters
 import com.ironlogic.veyra.data.video.VideoQueuePolicy
+import com.ironlogic.veyra.data.video.VideoSeekPolicy
 import com.ironlogic.veyra.data.video.VideoMemoryMarkStore
 import com.ironlogic.veyra.data.video.VideoPlaybackProgressStore
 import com.ironlogic.veyra.data.video.VideoProgressWritePolicy
@@ -287,6 +288,19 @@ private fun ConnectedVideoPlayerScreen(
     var memoryMarkNote by remember(video.contentUri) { mutableStateOf("") }
     var memoryMarkMood by remember(video.contentUri) { mutableStateOf<String?>(null) }
     var customMemoryMarkMood by remember(video.contentUri) { mutableStateOf("") }
+
+    fun seekToBounded(positionMs: Long): Long? {
+        val target = VideoSeekPolicy.boundedPosition(positionMs, durationMs) ?: return null
+        player.seekTo(target)
+        return target
+    }
+
+    fun seekBy(offsetMs: Long) {
+        val target = VideoSeekPolicy.targetPosition(player.currentPosition, durationMs, offsetMs) ?: return
+        player.seekTo(target)
+        currentPositionMs = target
+        seekPreviewMs = target
+    }
 
     fun saveAndExit() {
         val currentUri = player.currentMediaItem?.mediaId
@@ -671,6 +685,7 @@ private fun ConnectedVideoPlayerScreen(
                     Text(VideoDisplayFormatters.elapsedTime(durationMs), color = Color.LightGray, fontSize = 12.sp)
                 }
                 Slider(
+                    enabled = VideoSeekPolicy.canSeek(durationMs),
                     value = if (durationMs > 0L) {
                         ((if (isSeeking) seekPreviewMs else currentPositionMs).toFloat() / durationMs).coerceIn(0f, 1f)
                     } else {
@@ -682,12 +697,17 @@ private fun ConnectedVideoPlayerScreen(
                         inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
                     ),
                     onValueChange = { fraction ->
-                        isSeeking = true
-                        seekPreviewMs = (fraction * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+                        val preview = VideoSeekPolicy.boundedPosition(
+                            (fraction * durationMs).toLong(),
+                            durationMs,
+                        )
+                        if (preview != null) {
+                            isSeeking = true
+                            seekPreviewMs = preview
+                        }
                     },
                     onValueChangeFinished = {
-                        player.seekTo(seekPreviewMs)
-                        currentPositionMs = seekPreviewMs
+                        seekToBounded(seekPreviewMs)?.let { currentPositionMs = it }
                         isSeeking = false
                     },
                 )
@@ -701,7 +721,7 @@ private fun ConnectedVideoPlayerScreen(
                         onClick = { player.seekToPreviousMediaItem() },
                     ) { Text("Previous", color = Color.White) }
                     TextButton(
-                        onClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                        onClick = { seekBy(-10_000L) },
                     ) { Text("−10s", color = Color.White) }
                     TextButton(
                         onClick = { if (player.isPlaying) player.pause() else player.play() },
@@ -714,7 +734,7 @@ private fun ConnectedVideoPlayerScreen(
                         )
                     }
                     TextButton(
-                        onClick = { player.seekTo((player.currentPosition + 10_000L).coerceAtMost(durationMs)) },
+                        onClick = { seekBy(10_000L) },
                     ) { Text("+10s", color = Color.White) }
                     TextButton(
                         enabled = player.hasNextMediaItem(),
@@ -831,6 +851,7 @@ private fun ConnectedVideoPlayerScreen(
                         Text(VideoDisplayFormatters.elapsedTime(durationMs), color = Color.White, fontSize = 12.sp)
                     }
                     Slider(
+                        enabled = VideoSeekPolicy.canSeek(durationMs),
                         value = if (durationMs > 0L) {
                             ((if (isSeeking) seekPreviewMs else currentPositionMs).toFloat() / durationMs).coerceIn(0f, 1f)
                         } else {
@@ -842,12 +863,17 @@ private fun ConnectedVideoPlayerScreen(
                             inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
                         ),
                         onValueChange = { fraction ->
-                            isSeeking = true
-                            seekPreviewMs = (fraction * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+                            val preview = VideoSeekPolicy.boundedPosition(
+                                (fraction * durationMs).toLong(),
+                                durationMs,
+                            )
+                            if (preview != null) {
+                                isSeeking = true
+                                seekPreviewMs = preview
+                            }
                         },
                         onValueChangeFinished = {
-                            player.seekTo(seekPreviewMs)
-                            currentPositionMs = seekPreviewMs
+                            seekToBounded(seekPreviewMs)?.let { currentPositionMs = it }
                             isSeeking = false
                         },
                     )
@@ -870,7 +896,7 @@ private fun ConnectedVideoPlayerScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         TextButton(
                             onClick = {
-                                player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
+                                seekBy(-10_000L)
                                 controlsVisible = true
                             },
                         ) { Text("−10s", color = Color.White, fontSize = 14.sp) }
@@ -892,8 +918,7 @@ private fun ConnectedVideoPlayerScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         TextButton(
                             onClick = {
-                                val target = (player.currentPosition + 10_000L).coerceAtMost(durationMs)
-                                player.seekTo(target)
+                                seekBy(10_000L)
                                 controlsVisible = true
                             },
                         ) { Text("+10s", color = Color.White, fontSize = 14.sp) }
@@ -1150,11 +1175,15 @@ private fun ConnectedVideoPlayerScreen(
                                 }
                                 TextButton(
                                     onClick = {
-                                        player.seekTo(mark.positionMs)
-                                        currentPositionMs = mark.positionMs
-                                        seekPreviewMs = mark.positionMs
-                                        controlsVisible = true
-                                        showMemoryMarksDialog = false
+                                        val target = seekToBounded(mark.positionMs)
+                                        if (target != null) {
+                                            currentPositionMs = target
+                                            seekPreviewMs = target
+                                            controlsVisible = true
+                                            showMemoryMarksDialog = false
+                                        } else {
+                                            subtitleMessage = "Seeking is unavailable until the video duration is known."
+                                        }
                                     },
                                 ) { Text("Jump") }
                                 TextButton(
