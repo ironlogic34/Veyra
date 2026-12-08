@@ -264,6 +264,7 @@ private fun ConnectedVideoPlayerScreen(
     var isSeeking by remember(video.contentUri) { mutableStateOf(false) }
     var currentPositionMs by remember(video.contentUri) { mutableStateOf(0L) }
     var durationMs by remember(video.contentUri) { mutableStateOf(video.durationMs) }
+    var seekDurationMs by remember(video.contentUri) { mutableStateOf(0L) }
     var seekPreviewMs by remember(video.contentUri) { mutableStateOf(0L) }
     val initialSleepTimerRemainingMs = remember(video.contentUri) {
         sleepTimerStore.remainingMs() ?: 0L
@@ -290,13 +291,13 @@ private fun ConnectedVideoPlayerScreen(
     var customMemoryMarkMood by remember(video.contentUri) { mutableStateOf("") }
 
     fun seekToBounded(positionMs: Long): Long? {
-        val target = VideoSeekPolicy.boundedPosition(positionMs, durationMs) ?: return null
+        val target = VideoSeekPolicy.boundedPosition(positionMs, seekDurationMs) ?: return null
         player.seekTo(target)
         return target
     }
 
     fun seekBy(offsetMs: Long) {
-        val target = VideoSeekPolicy.targetPosition(player.currentPosition, durationMs, offsetMs) ?: return
+        val target = VideoSeekPolicy.targetPosition(player.currentPosition, seekDurationMs, offsetMs) ?: return
         player.seekTo(target)
         currentPositionMs = target
         seekPreviewMs = target
@@ -468,7 +469,8 @@ private fun ConnectedVideoPlayerScreen(
 
     LaunchedEffect(player, isSeeking) {
         while (true) {
-            durationMs = player.duration.takeIf { it > 0L } ?: video.durationMs
+            seekDurationMs = player.duration.takeIf { it > 0L } ?: 0L
+            durationMs = seekDurationMs.takeIf { it > 0L } ?: video.durationMs
             isPlaying = player.isPlaying
             if (!isSeeking) {
                 currentPositionMs = player.currentPosition.coerceAtLeast(0L)
@@ -685,9 +687,9 @@ private fun ConnectedVideoPlayerScreen(
                     Text(VideoDisplayFormatters.elapsedTime(durationMs), color = Color.LightGray, fontSize = 12.sp)
                 }
                 Slider(
-                    enabled = VideoSeekPolicy.canSeek(durationMs),
+                    enabled = VideoSeekPolicy.canSeek(seekDurationMs),
                     value = if (durationMs > 0L) {
-                        ((if (isSeeking) seekPreviewMs else currentPositionMs).toFloat() / durationMs).coerceIn(0f, 1f)
+                        ((if (isSeeking) seekPreviewMs else currentPositionMs).toFloat() / seekDurationMs).coerceIn(0f, 1f)
                     } else {
                         0f
                     },
@@ -698,8 +700,8 @@ private fun ConnectedVideoPlayerScreen(
                     ),
                     onValueChange = { fraction ->
                         val preview = VideoSeekPolicy.boundedPosition(
-                            (fraction * durationMs).toLong(),
-                            durationMs,
+                            (fraction * seekDurationMs).toLong(),
+                            seekDurationMs,
                         )
                         if (preview != null) {
                             isSeeking = true
@@ -721,6 +723,7 @@ private fun ConnectedVideoPlayerScreen(
                         onClick = { player.seekToPreviousMediaItem() },
                     ) { Text("Previous", color = Color.White) }
                     TextButton(
+                        enabled = VideoSeekPolicy.canSeek(seekDurationMs),
                         onClick = { seekBy(-10_000L) },
                     ) { Text("−10s", color = Color.White) }
                     TextButton(
@@ -734,6 +737,7 @@ private fun ConnectedVideoPlayerScreen(
                         )
                     }
                     TextButton(
+                        enabled = VideoSeekPolicy.canSeek(seekDurationMs),
                         onClick = { seekBy(10_000L) },
                     ) { Text("+10s", color = Color.White) }
                     TextButton(
@@ -851,9 +855,9 @@ private fun ConnectedVideoPlayerScreen(
                         Text(VideoDisplayFormatters.elapsedTime(durationMs), color = Color.White, fontSize = 12.sp)
                     }
                     Slider(
-                        enabled = VideoSeekPolicy.canSeek(durationMs),
+                        enabled = VideoSeekPolicy.canSeek(seekDurationMs),
                         value = if (durationMs > 0L) {
-                            ((if (isSeeking) seekPreviewMs else currentPositionMs).toFloat() / durationMs).coerceIn(0f, 1f)
+                            ((if (isSeeking) seekPreviewMs else currentPositionMs).toFloat() / seekDurationMs).coerceIn(0f, 1f)
                         } else {
                             0f
                         },
@@ -864,8 +868,8 @@ private fun ConnectedVideoPlayerScreen(
                         ),
                         onValueChange = { fraction ->
                             val preview = VideoSeekPolicy.boundedPosition(
-                                (fraction * durationMs).toLong(),
-                                durationMs,
+                                (fraction * seekDurationMs).toLong(),
+                            seekDurationMs,
                             )
                             if (preview != null) {
                                 isSeeking = true
@@ -895,6 +899,7 @@ private fun ConnectedVideoPlayerScreen(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         TextButton(
+                            enabled = VideoSeekPolicy.canSeek(seekDurationMs),
                             onClick = {
                                 seekBy(-10_000L)
                                 controlsVisible = true
@@ -917,6 +922,7 @@ private fun ConnectedVideoPlayerScreen(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         TextButton(
+                            enabled = VideoSeekPolicy.canSeek(seekDurationMs),
                             onClick = {
                                 seekBy(10_000L)
                                 controlsVisible = true
