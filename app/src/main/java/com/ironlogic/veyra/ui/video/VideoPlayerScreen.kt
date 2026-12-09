@@ -688,11 +688,10 @@ private fun ConnectedVideoPlayerScreen(
                 }
                 Slider(
                     enabled = VideoSeekPolicy.canSeek(seekDurationMs),
-                    value = if (durationMs > 0L) {
-                        ((if (isSeeking) seekPreviewMs else currentPositionMs).toFloat() / seekDurationMs).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    },
+                    value = VideoDisplayFormatters.progressFraction(
+                        if (isSeeking) seekPreviewMs else currentPositionMs,
+                        durationMs,
+                    ) ?: 0f,
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -856,11 +855,10 @@ private fun ConnectedVideoPlayerScreen(
                     }
                     Slider(
                         enabled = VideoSeekPolicy.canSeek(seekDurationMs),
-                        value = if (durationMs > 0L) {
-                            ((if (isSeeking) seekPreviewMs else currentPositionMs).toFloat() / seekDurationMs).coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        },
+                        value = VideoDisplayFormatters.progressFraction(
+                            if (isSeeking) seekPreviewMs else currentPositionMs,
+                            durationMs,
+                        ) ?: 0f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
                             activeTrackColor = MaterialTheme.colorScheme.primary,
