@@ -27,6 +27,14 @@ class VideoProgressWritePolicyTest {
     }
 
     @Test
+    fun `large valid positions do not overflow the movement calculation`() {
+        assertTrue(VideoProgressWritePolicy.shouldPersist(Long.MAX_VALUE, 0L))
+        assertTrue(VideoProgressWritePolicy.shouldPersist(0L, Long.MAX_VALUE))
+        assertFalse(VideoProgressWritePolicy.shouldPersist(Long.MAX_VALUE, Long.MAX_VALUE - 4_999L))
+        assertTrue(VideoProgressWritePolicy.shouldPersist(Long.MAX_VALUE, Long.MAX_VALUE - 5_000L))
+    }
+
+    @Test
     fun `resume position is preserved until meaningful playback progress exists`() {
         assertFalse(VideoProgressWritePolicy.shouldSaveResumePosition(-1L))
         assertFalse(VideoProgressWritePolicy.shouldSaveResumePosition(0L))
