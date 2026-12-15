@@ -35,6 +35,18 @@ class VideoProgressWritePolicyTest {
     }
 
     @Test
+    fun `keeps a known duration when it contains the current position`() {
+        assertEquals(60_000L, VideoProgressWritePolicy.durationForPosition(45_000L, 60_000L))
+    }
+
+    @Test
+    fun `treats unavailable or stale durations as unknown`() {
+        assertEquals(0L, VideoProgressWritePolicy.durationForPosition(45_000L, 0L))
+        assertEquals(0L, VideoProgressWritePolicy.durationForPosition(75_000L, 60_000L))
+        assertEquals(0L, VideoProgressWritePolicy.durationForPosition(-1L, 60_000L))
+    }
+
+    @Test
     fun `resume position is preserved until meaningful playback progress exists`() {
         assertFalse(VideoProgressWritePolicy.shouldSaveResumePosition(-1L))
         assertFalse(VideoProgressWritePolicy.shouldSaveResumePosition(0L))

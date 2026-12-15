@@ -59,7 +59,7 @@ class VideoPlaybackProgressStore(context: Context) {
     }
 
     fun save(video: VideoItem, positionMs: Long, durationMs: Long = video.durationMs) {
-        val normalizedDurationMs = durationMs.coerceAtLeast(0L)
+        val normalizedDurationMs = VideoProgressWritePolicy.durationForPosition(positionMs, durationMs)
         if (!VideoResumePolicy.shouldResume(positionMs, normalizedDurationMs)) {
             clear(video)
             return

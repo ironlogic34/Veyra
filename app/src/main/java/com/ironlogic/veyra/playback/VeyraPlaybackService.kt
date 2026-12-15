@@ -128,7 +128,7 @@ class VeyraPlaybackService : MediaSessionService() {
         }
 
         val player = mediaSession?.player
-        val duration = trackedDurationMs.coerceAtLeast(0L)
+        val duration = VideoProgressWritePolicy.durationForPosition(trackedPositionMs, trackedDurationMs)
         if (player?.playbackState == Player.STATE_ENDED) {
             progressStore.clear(video)
             historyStore.record(video, duration, duration)

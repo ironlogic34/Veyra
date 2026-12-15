@@ -306,8 +306,9 @@ private fun ConnectedVideoPlayerScreen(
     fun saveAndExit() {
         val currentUri = player.currentMediaItem?.mediaId
         val currentVideo = queue.firstOrNull { it.contentUri == currentUri } ?: video
-        val duration = player.duration.takeIf { it > 0L } ?: currentVideo.durationMs
         val positionMs = player.currentPosition.coerceAtLeast(0L)
+        val reportedDurationMs = player.duration.takeIf { it > 0L } ?: currentVideo.durationMs
+        val duration = VideoProgressWritePolicy.durationForPosition(positionMs, reportedDurationMs)
         if (player.playbackState == Player.STATE_ENDED) {
             progressStore.clear(currentVideo)
         } else if (VideoProgressWritePolicy.shouldSaveResumePosition(positionMs)) {
