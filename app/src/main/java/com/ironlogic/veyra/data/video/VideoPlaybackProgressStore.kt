@@ -17,12 +17,7 @@ class VideoPlaybackProgressStore(context: Context) {
             readLegacy(legacyUri)?.let(::writeStored)
         }
 
-        val entries = preferences.all.asSequence()
-            .filter { (key, _) -> key.startsWith(KEY_VIDEO_PREFIX) }
-            .mapNotNull { (_, value) ->
-                (value as? String)?.let(VideoPlaybackProgressCodec::decode)
-            }
-        return VideoPlaybackProgressPolicy.recentUnfinished(entries.asIterable())
+        return VideoPlaybackProgressPolicy.recentUnfinished(readValidStoredEntries())
     }
 
     /**
@@ -43,7 +38,7 @@ class VideoPlaybackProgressStore(context: Context) {
             clearLastSnapshot()
         }
 
-        val latest = readLatestStored() ?: return null
+        val latest = VideoPlaybackProgressPolicy.mostRecent(readValidStoredEntries()) ?: return null
         writeLastSnapshot(latest)
         return latest
     }
@@ -86,7 +81,7 @@ class VideoPlaybackProgressStore(context: Context) {
         val wasLatest = preferences.getString(KEY_URI, null) == video.contentUri
         preferences.edit().remove(progressKey(video.contentUri)).apply()
         if (wasLatest) {
-            val nextLatest = readLatestStored()
+            val nextLatest = VideoPlaybackProgressPolicy.mostRecent(readValidStoredEntries())
             if (nextLatest == null) {
                 clearLastSnapshot()
             } else {
@@ -133,13 +128,18 @@ class VideoPlaybackProgressStore(context: Context) {
         )
     }
 
-    private fun readLatestStored(): VideoProgress? {
+    /**
+     * Rejects records whose preference key does not identify the URI encoded in the record.
+     * This keeps malformed or misplaced values out of both Continue Watching queries.
+     */
+    private fun readValidStoredEntries(): List<VideoProgress> {
         val entries = preferences.all.asSequence()
             .filter { (key, _) -> key.startsWith(KEY_VIDEO_PREFIX) }
-            .mapNotNull { (_, value) ->
-                (value as? String)?.let(VideoPlaybackProgressCodec::decode)
+            .mapNotNull { (key, value) ->
+                (value as? String)?.let(VideoPlaybackProgressCodec::decode)?.let { key to it }
             }
-        return VideoPlaybackProgressPolicy.mostRecent(entries.asIterable())
+            .toList()
+        return VideoPlaybackProgressPolicy.matchingStorageEntries(entries, ::progressKey)
     }
 
     private fun writeStored(progress: VideoProgress) {
@@ -221,26 +221,6 @@ object VideoPlaybackProgressCodec {
 
     private fun decodeText(value: String): String =
         String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8)
-}
-
-object VideoPlaybackProgressPolicy {
-    /** Returns all unfinished entries newest first, with a stable URI tie-breaker. */
-    fun recentUnfinished(progresses: Iterable<VideoProgress>): List<VideoProgress> =
-        progresses.asSequence()
-            .filter { progress ->
-                progress.contentUri.isNotBlank() &&
-                    progress.lastUpdatedEpochMs >= 0L &&
-                    VideoResumePolicy.shouldResume(progress.positionMs, progress.durationMs)
-            }
-            .sortedWith(
-                compareByDescending<VideoProgress> { it.lastUpdatedEpochMs }
-                    .thenByDescending { it.contentUri },
-            )
-            .toList()
-
-    /** Picks the newest unfinished progress entry, with the same stable tie-breaker. */
-    fun mostRecent(progresses: Iterable<VideoProgress>): VideoProgress? =
-        recentUnfinished(progresses).firstOrNull()
 }
 
 data class VideoProgress(

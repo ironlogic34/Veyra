@@ -127,6 +127,7 @@ class VideoPlaybackProgressStoreTest {
 
         assertEquals(second, VideoPlaybackProgressPolicy.mostRecent(listOf(first, second)))
     }
+
     @Test
     fun `recent unfinished progress is ordered newest first and ignores completed entries`() {
         val oldest = VideoProgress(
@@ -164,4 +165,27 @@ class VideoPlaybackProgressStoreTest {
         )
     }
 
+    @Test
+    fun `stored progress must match the URI encoded by its preference key`() {
+        val first = VideoProgress(
+            contentUri = "content://video/first",
+            displayName = "First.mp4",
+            positionMs = 5_000L,
+            durationMs = 100_000L,
+            lastUpdatedEpochMs = 100L,
+        )
+        val misplaced = VideoProgress(
+            contentUri = "content://video/second",
+            displayName = "Second.mp4",
+            positionMs = 8_000L,
+            durationMs = 100_000L,
+            lastUpdatedEpochMs = 200L,
+        )
+
+        val valid = VideoPlaybackProgressPolicy.matchingStorageEntries(
+            listOf("key:first" to first, "key:first" to misplaced),
+        ) { "key:" + it.substringAfterLast('/') }
+
+        assertEquals(listOf(first), valid)
+    }
 }
