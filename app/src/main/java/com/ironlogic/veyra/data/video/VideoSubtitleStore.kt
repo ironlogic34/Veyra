@@ -32,6 +32,12 @@ class VideoSubtitleStore(context: Context) {
             .apply()
     }
 
+    /** Returns whether any video's saved subtitle selection still references this URI. */
+    fun isSelected(uri: String): Boolean =
+        uri.isNotBlank() && preferences.all.any { (storedKey, value) ->
+            storedKey.startsWith("${URI_SUFFIX}_") && value == uri
+        }
+
     private fun key(videoUri: String, suffix: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(videoUri.toByteArray(Charsets.UTF_8))

@@ -446,8 +446,9 @@ private fun ConnectedVideoPlayerScreen(
                     VideoSubtitlePermissionPolicy.uriToRelease(
                         previousSelection?.uri,
                         selection.uri,
+                        subtitleStore::isSelected,
                     )?.let { oldUri ->
-                        releasePersistedSubtitleAccess(context, oldUri)
+                        releasePersistedSubtitleAccess(context, subtitleStore, oldUri)
                     }
                     subtitleMessage = "Loaded $displayName"
                 } catch (_: SecurityException) {
@@ -641,7 +642,7 @@ private fun ConnectedVideoPlayerScreen(
                             val previousUri = selectedSubtitle?.uri
                             subtitleStore.clear(video.contentUri)
                             applySubtitle(null)
-                            releasePersistedSubtitleAccess(context, previousUri)
+                            releasePersistedSubtitleAccess(context, subtitleStore, previousUri)
                             subtitleMessage = "Subtitles off"
                         }) { Text("Off") }
                     }
@@ -838,7 +839,7 @@ private fun ConnectedVideoPlayerScreen(
                                     val previousUri = selectedSubtitle?.uri
                                     subtitleStore.clear(video.contentUri)
                                     applySubtitle(null)
-                                    releasePersistedSubtitleAccess(context, previousUri)
+                                    releasePersistedSubtitleAccess(context, subtitleStore, previousUri)
                                     subtitleMessage = "Subtitles off"
                                 },
                             ) { Text("Off") }
@@ -1305,8 +1306,14 @@ private fun readAvailableSubtitle(
     return null
 }
 
-private fun releasePersistedSubtitleAccess(context: Context, uriString: String?) {
-    val uri = uriString?.takeIf { it.isNotBlank() }?.let(Uri::parse) ?: return
+private fun releasePersistedSubtitleAccess(
+    context: Context,
+    subtitleStore: VideoSubtitleStore,
+    uriString: String?,
+) {
+    val uriValue = uriString?.takeIf { it.isNotBlank() } ?: return
+    if (subtitleStore.isSelected(uriValue)) return
+    val uri = Uri.parse(uriValue)
     runCatching {
         context.contentResolver.releasePersistableUriPermission(
             uri,
