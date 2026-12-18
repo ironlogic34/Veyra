@@ -59,6 +59,16 @@ class VideoThumbnailDiskCacheTest {
     }
 
     @Test
+    fun `read removes an entry larger than the configured cache limit`() = withCache(maxBytes = 4L) { cache, directory ->
+        cache.write("bounded", byteArrayOf(1, 2, 3, 4))
+        val entry = directory.listFiles()!!.single()
+        entry.writeBytes(byteArrayOf(1, 2, 3, 4, 5))
+
+        assertNull(cache.read("bounded"))
+        assertTrue(!entry.exists())
+    }
+
+    @Test
     fun `write is a no-op when the cache path is not a directory`() {
         val file = Files.createTempFile("veyra-cache-file", ".tmp").toFile()
         try {

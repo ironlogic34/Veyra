@@ -20,11 +20,17 @@ class VideoThumbnailDiskCache(
         val file = fileFor(key)
         if (!runCatching { file.isFile }.getOrDefault(false)) return@synchronized null
 
+        val storedSize = runCatching { file.length() }.getOrNull() ?: return@synchronized null
+        if (storedSize <= 0L || storedSize > maxBytes) {
+            runCatching { file.delete() }
+            return@synchronized null
+        }
+
         val bytes = runCatching {
             file.readBytes().also { file.setLastModified(System.currentTimeMillis()) }
         }.getOrNull()
 
-        if (bytes == null || bytes.isEmpty()) {
+        if (bytes == null || bytes.isEmpty() || bytes.size.toLong() > maxBytes) {
             runCatching { file.delete() }
             null
         } else {
