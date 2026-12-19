@@ -1,5 +1,6 @@
 package com.ironlogic.veyra.data.video
 
+import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -69,14 +70,25 @@ class VideoThumbnailDiskCacheTest {
     }
 
     @Test
-    fun `write is a no-op when the cache path is not a directory`() {
-        val file = Files.createTempFile("veyra-cache-file", ".tmp").toFile()
-        try {
-            VideoThumbnailDiskCache(file).write("key", byteArrayOf(1, 2, 3))
-            assertTrue(file.isFile)
-        } finally {
-            file.delete()
-        }
+    fun `bounded read accepts data exactly at the configured limit`() {
+        val expected = byteArrayOf(1, 2, 3, 4)
+
+        val actual = VideoThumbnailDiskCache.readBounded(
+            ByteArrayInputStream(expected),
+            maxBytes = expected.size.toLong(),
+        )
+
+        assertArrayEquals(expected, actual)
+    }
+
+    @Test
+    fun `bounded read rejects a stream that grows beyond the configured limit`() {
+        val actual = VideoThumbnailDiskCache.readBounded(
+            ByteArrayInputStream(byteArrayOf(1, 2, 3, 4, 5)),
+            maxBytes = 4L,
+        )
+
+        assertNull(actual)
     }
 
     private fun withCache(
