@@ -1,8 +1,10 @@
 package com.ironlogic.veyra.data.video
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 
 /** A bounded, local-only cache for already-generated thumbnail bytes. */
@@ -27,10 +29,11 @@ class VideoThumbnailDiskCache(
         }
 
         val bytes = runCatching {
-            file.readBytes().also { file.setLastModified(System.currentTimeMillis()) }
+            file.inputStream().use { input -> readBounded(input, maxBytes) }
+                ?.also { file.setLastModified(System.currentTimeMillis()) }
         }.getOrNull()
 
-        if (bytes == null || bytes.isEmpty() || bytes.size.toLong() > maxBytes) {
+        if (bytes == null || bytes.isEmpty()) {
             runCatching { file.delete() }
             null
         } else {
@@ -96,6 +99,24 @@ class VideoThumbnailDiskCache(
     companion object {
         const val DEFAULT_MAX_BYTES = 32L * 1024L * 1024L
         private const val CACHE_EXTENSION = "jpg"
+
+        internal fun readBounded(input: InputStream, maxBytes: Long): ByteArray? {
+            if (maxBytes <= 0L) return null
+            val limit = minOf(maxBytes, Int.MAX_VALUE.toLong())
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            var totalBytes = 0L
+
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                totalBytes += count
+                if (totalBytes > limit) return null
+                output.write(buffer, 0, count)
+            }
+            return output.toByteArray()
+        }
     }
 }
 
