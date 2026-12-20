@@ -21,7 +21,10 @@ class VideoThumbnailRepository(
     cacheDirectory: File,
 ) {
     private val diskCache = VideoThumbnailDiskCache(cacheDirectory)
-    private val memoryCache = object : LruCache<String, Bitmap>(MAX_ENTRIES) {}
+    private val memoryCache = object : LruCache<String, Bitmap>(MAX_MEMORY_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            value.allocationByteCount.coerceAtLeast(1)
+    }
 
     suspend fun load(video: VideoItem): Bitmap? {
         currentCoroutineContext().ensureActive()
@@ -44,16 +47,32 @@ class VideoThumbnailRepository(
             val uri = Uri.parse(video.contentUri)
             val extracted = VideoThumbnailLoadPolicy.runCatchingWithoutCancellation {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    contentResolver.loadThumbnail(uri, Size(320, 180), null)
+                    contentResolver.loadThumbnail(uri, Size(MAX_THUMBNAIL_WIDTH, MAX_THUMBNAIL_HEIGHT), null)
                 } else {
                     extractWithRetriever(uri)
                 }
             }.getOrNull() ?: return@withContext null
 
             currentCoroutineContext().ensureActive()
+            val thumbnail = VideoThumbnailLoadPolicy.runCatchingWithoutCancellation {
+                val target = VideoThumbnailSizingPolicy.fit(
+                    extracted.width,
+                    extracted.height,
+                    MAX_THUMBNAIL_WIDTH,
+                    MAX_THUMBNAIL_HEIGHT,
+                )
+                if (target.width == extracted.width && target.height == extracted.height) {
+                    extracted
+                } else {
+                    Bitmap.createScaledBitmap(extracted, target.width, target.height, false)
+                        .also { scaled -> if (scaled !== extracted) extracted.recycle() }
+                }
+            }.getOrNull() ?: return@withContext null
+
+            currentCoroutineContext().ensureActive()
             val encoded = VideoThumbnailLoadPolicy.runCatchingWithoutCancellation {
                 ByteArrayOutputStream().use { output ->
-                    if (extracted.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)) {
+                    if (thumbnail.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)) {
                         output.toByteArray()
                     } else {
                         null
@@ -62,7 +81,7 @@ class VideoThumbnailRepository(
             }.getOrNull()
             currentCoroutineContext().ensureActive()
             if (encoded != null) diskCache.write(cacheKey, encoded)
-            extracted
+            thumbnail
         }
 
         currentCoroutineContext().ensureActive()
@@ -88,7 +107,9 @@ class VideoThumbnailRepository(
     }
 
     private companion object {
-        const val MAX_ENTRIES = 32
+        const val MAX_MEMORY_CACHE_BYTES = 16 * 1024 * 1024
+        const val MAX_THUMBNAIL_WIDTH = 320
+        const val MAX_THUMBNAIL_HEIGHT = 180
         const val JPEG_QUALITY = 86
     }
 }
