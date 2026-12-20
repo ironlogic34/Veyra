@@ -39,7 +39,8 @@ class VideoThumbnailRepository(
                 val cachedBitmap = VideoThumbnailLoadPolicy.runCatchingWithoutCancellation {
                     BitmapFactory.decodeByteArray(cachedBytes, 0, cachedBytes.size)
                 }.getOrNull()
-                if (cachedBitmap != null) return@withContext cachedBitmap
+                val cachedThumbnail = cachedBitmap?.let(::normalizeBitmap)
+                if (cachedThumbnail != null) return@withContext cachedThumbnail
                 diskCache.remove(cacheKey)
             }
 
@@ -54,20 +55,7 @@ class VideoThumbnailRepository(
             }.getOrNull() ?: return@withContext null
 
             currentCoroutineContext().ensureActive()
-            val thumbnail = VideoThumbnailLoadPolicy.runCatchingWithoutCancellation {
-                val target = VideoThumbnailSizingPolicy.fit(
-                    extracted.width,
-                    extracted.height,
-                    MAX_THUMBNAIL_WIDTH,
-                    MAX_THUMBNAIL_HEIGHT,
-                )
-                if (target.width == extracted.width && target.height == extracted.height) {
-                    extracted
-                } else {
-                    Bitmap.createScaledBitmap(extracted, target.width, target.height, false)
-                        .also { scaled -> if (scaled !== extracted) extracted.recycle() }
-                }
-            }.getOrNull() ?: return@withContext null
+            val thumbnail = normalizeBitmap(extracted) ?: return@withContext null
 
             currentCoroutineContext().ensureActive()
             val encoded = VideoThumbnailLoadPolicy.runCatchingWithoutCancellation {
@@ -93,6 +81,22 @@ class VideoThumbnailRepository(
         memoryCache.evictAll()
         diskCache.clear()
     }
+
+    private fun normalizeBitmap(source: Bitmap): Bitmap? =
+        VideoThumbnailLoadPolicy.runCatchingWithoutCancellation {
+            val target = VideoThumbnailSizingPolicy.fit(
+                source.width,
+                source.height,
+                MAX_THUMBNAIL_WIDTH,
+                MAX_THUMBNAIL_HEIGHT,
+            )
+            if (target.width == source.width && target.height == source.height) {
+                source
+            } else {
+                Bitmap.createScaledBitmap(source, target.width, target.height, false)
+                    .also { scaled -> if (scaled !== source) source.recycle() }
+            }
+        }.getOrNull()
 
     private fun extractWithRetriever(uri: Uri): Bitmap? {
         val retriever = MediaMetadataRetriever()
