@@ -3,6 +3,7 @@ package com.ironlogic.veyra.data.video
 import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -89,6 +90,49 @@ class VideoThumbnailDiskCacheTest {
         )
 
         assertNull(actual)
+    }
+
+
+    @Test
+    fun `write is a no-op when the cache path is not a directory`() {
+        val file = Files.createTempFile("veyra-cache-file", ".tmp").toFile()
+        try {
+            VideoThumbnailDiskCache(file).write("key", byteArrayOf(1, 2, 3))
+            assertTrue(file.isFile)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun `thumbnail sizing fits landscape frames without distortion`() {
+        assertEquals(
+            VideoThumbnailDimensions(320, 180),
+            VideoThumbnailSizingPolicy.fit(1920, 1080, 320, 180),
+        )
+    }
+
+    @Test
+    fun `thumbnail sizing fits portrait frames inside the same bounds`() {
+        assertEquals(
+            VideoThumbnailDimensions(101, 180),
+            VideoThumbnailSizingPolicy.fit(1080, 1920, 320, 180),
+        )
+    }
+
+    @Test
+    fun `thumbnail sizing does not upscale small frames`() {
+        assertEquals(
+            VideoThumbnailDimensions(160, 90),
+            VideoThumbnailSizingPolicy.fit(160, 90, 320, 180),
+        )
+    }
+
+    @Test
+    fun `thumbnail sizing rejects invalid dimensions`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            VideoThumbnailSizingPolicy.fit(0, 1080, 320, 180)
+        }
     }
 
     private fun withCache(
