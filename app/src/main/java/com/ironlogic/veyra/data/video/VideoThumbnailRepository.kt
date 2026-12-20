@@ -113,3 +113,28 @@ class VideoThumbnailRepository(
         const val JPEG_QUALITY = 86
     }
 }
+
+
+internal data class VideoThumbnailDimensions(val width: Int, val height: Int)
+
+internal object VideoThumbnailSizingPolicy {
+    fun fit(
+        sourceWidth: Int,
+        sourceHeight: Int,
+        maxWidth: Int,
+        maxHeight: Int,
+    ): VideoThumbnailDimensions {
+        require(sourceWidth > 0 && sourceHeight > 0) { "Source dimensions must be positive" }
+        require(maxWidth > 0 && maxHeight > 0) { "Maximum dimensions must be positive" }
+
+        val scale = minOf(
+            1.0,
+            maxWidth.toDouble() / sourceWidth,
+            maxHeight.toDouble() / sourceHeight,
+        )
+        return VideoThumbnailDimensions(
+            width = (sourceWidth * scale).toInt().coerceAtLeast(1),
+            height = (sourceHeight * scale).toInt().coerceAtLeast(1),
+        )
+    }
+}
