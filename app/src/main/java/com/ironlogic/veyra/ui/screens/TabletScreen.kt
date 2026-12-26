@@ -163,19 +163,17 @@ private fun TabletVideoContent(
                 SubFolderPanel(vm, actions, Modifier.weight(570f).fillMaxWidth())
                 GraphPanel(vm, Modifier.weight(365f).fillMaxWidth())
             }
-             androidx.compose.animation.AnimatedVisibility(
-                 visible = showComments,
-                 enter = fadeIn() + slideInVertically { it / 8 },
-                 exit = fadeOut() + slideOutVertically { it / 8 },
-                 modifier = Modifier.fillMaxSize(),
-             ) {
-                 CommentsPanel(
-                     vm,
-                     onClose = { showComments = false },
-                     modifier = Modifier.fillMaxSize()
-                 )
-             }{
-                CommentsPanel(vm, onClose = { showComments = false }, modifier = Modifier.fillMaxSize())
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showComments,
+                enter = fadeIn() + slideInVertically { it / 8 },
+                exit = fadeOut() + slideOutVertically { it / 8 },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                CommentsPanel(
+                    vm,
+                    onClose = { showComments = false },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
 
