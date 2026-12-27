@@ -114,3 +114,45 @@ class AspectModeTest {
         assertEquals(0, AspectMode.Original.resizeMode) // sized to native pixels by the screen
     }
 }
+
+class SearchTest {
+    private fun score(query: String) =
+        Search.score(query, "Night trip part 2", "Movies/Anime", listOf("Goa", "friends"), "Filmed on the way home")
+
+    @Test fun everyWordMustMatchSomething() {
+        assertTrue(score("night goa") > 0)
+        assertEquals(0, score("night paris"))
+        assertEquals(0, score("   "))
+    }
+
+    @Test fun namesCountMoreThanTagsAndFolders() {
+        assertTrue(score("night") > score("goa"))
+        assertTrue(score("goa") > score("anime"))
+        assertTrue(score("#friends") > 0)
+        assertTrue(score("filmed") > 0)
+    }
+
+    @Test fun tagsAreCleanedUp() {
+        assertEquals(listOf("anime", "Night trip"), Search.parseTags("#anime, Night trip ,Anime,,"))
+    }
+}
+
+class FolderTreeTest {
+    private val folders = listOf("Movies", "Movies/Anime", "Movies/Anime/Op", "Movies/Drama", "Download", "Download")
+
+    @Test fun childrenOfTheTopCountEverythingInside() {
+        assertEquals(listOf("Movies" to 4, "Download" to 2), FolderPath.children(folders, ""))
+    }
+
+    @Test fun childrenOneLevelDown() {
+        assertEquals(listOf("Movies/Anime" to 2, "Movies/Drama" to 1), FolderPath.children(folders, "Movies"))
+        assertTrue(FolderPath.children(folders, "Download").isEmpty())
+    }
+
+    @Test fun parentAndContainment() {
+        assertEquals("Movies", FolderPath.parent("Movies/Anime"))
+        assertEquals("", FolderPath.parent("Movies"))
+        assertTrue(FolderPath.isUnder("Movies/Anime", "Movies"))
+        assertFalse(FolderPath.isUnder("MoviesOld", "Movies"))
+    }
+}

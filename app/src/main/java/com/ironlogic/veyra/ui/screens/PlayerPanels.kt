@@ -1,5 +1,14 @@
 package com.ironlogic.veyra.ui.screens
 
+import com.ironlogic.veyra.ui.components.SearchField
+import com.ironlogic.veyra.ui.components.IconTap
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.clickable
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -178,6 +187,10 @@ private fun AllSections(
     }
     SectionTitle("Sleep timer")
     SleepSection(vm)
+    if (vm.player.current != null) {
+        SectionTitle("Comments (${vm.comments.size})")
+        CommentSection(vm)
+    }
     SectionTitle("Tools")
     ToolsSection(vm, onLock, onScreenshot, onPip)
 }
@@ -269,10 +282,14 @@ private fun SubtitleSection(vm: VeyraViewModel) {
                 onClick = { player.turnSubtitlesOff() },
             )
             tracks.forEach { t ->
-                VeyraChip(label = t.label, selected = t.selected, onClick = { player.selectTrack(t) })
+                VeyraChip(label = t.label, selected = t.selected, onClick = {
+                    player.removeSubtitleFile()
+                    player.selectTrack(t)
+                })
             }
         }
     }
+    SubtitleFileControls(vm)
     SectionTitle("Subtitle look")
     OptionRow {
         listOf("Small", "Medium", "Large").forEachIndexed { i, name ->
@@ -283,6 +300,74 @@ private fun SubtitleSection(vm: VeyraViewModel) {
             selected = settings.subtitleBackground,
             onClick = { settings.subtitleBackground = !settings.subtitleBackground },
         )
+    }
+}
+
+/** Load a .srt/.vtt file and shift it earlier or later. */
+@Composable
+private fun SubtitleFileControls(vm: VeyraViewModel) {
+    val player = vm.player
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                vm.keepReadAccess(uri)
+            }
+            player.loadSubtitleFile(uri) { ok ->
+                vm.showMessage(if (ok) "Subtitles loaded" else "No subtitle lines found in that file")
+            }
+        }
+    }
+    SectionTitle("Subtitle file")
+    OptionRow {
+        VeyraChip("Load .srt / .vtt", {
+            vm.pickingFile = true
+            picker.launch(arrayOf("*/*"))
+        }, icon = VIcon.Folder)
+        if (player.externalSubtitles.isNotEmpty()) {
+            VeyraChip("Remove file", { player.removeSubtitleFile() })
+        }
+    }
+    if (player.externalSubtitles.isEmpty()) {
+        Text(
+            "Delay can be changed for subtitle files, not for subtitles built into the video.",
+            color = VeyraColors.TextMuted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        return
+    }
+    val delay = player.subtitleDelayMs
+    SectionTitle("Subtitle delay: ${if (delay > 0) "+" else ""}${delay / 1000f} s")
+    OptionRow {
+        listOf(-1000L to "-1 s", -100L to "-0.1 s", 100L to "+0.1 s", 1000L to "+1 s").forEach { (step, label) ->
+            VeyraChip(label, { player.setSubtitleDelay(player.subtitleDelayMs + step) })
+        }
+        VeyraChip("Reset", { player.setSubtitleDelay(0L) }, selected = delay == 0L)
+    }
+}
+
+/** Timestamped comments on the current video (shared with connected devices when streaming). */
+@Composable
+private fun CommentSection(vm: VeyraViewModel) {
+    var draft by remember { mutableStateOf("") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SearchField(draft, { draft = it }, "Add a comment at this moment", Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        VeyraChip("Add", {
+            vm.addComment(draft)
+            draft = ""
+        }, selected = true)
+    }
+    vm.comments.forEachIndexed { i, comment ->
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+            Text(
+                text = "${Format.time(comment.positionMs)}  ${comment.text}",
+                color = VeyraColors.TextPrimary,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f).clickable { vm.player.seekTo(comment.positionMs) },
+            )
+            IconTap(VIcon.Delete, { vm.deleteComment(i) }, size = 36.dp)
+        }
     }
 }
 
@@ -370,7 +455,27 @@ private fun ToolsSection(
         VeyraChip(label = "Lock controls", icon = VIcon.Lock, onClick = onLock)
         VeyraChip(label = "Screenshot", onClick = onScreenshot)
         VeyraChip(label = "Picture in picture", onClick = onPip)
+        VeyraChip(label = "Cast to device", icon = VIcon.Stream, onClick = { vm.castPickerOpen = true })
         VeyraChip(label = "Invert colours", selected = vm.invertColors, onClick = { vm.updateInvert(!vm.invertColors) })
+        VeyraChip(
+            label = "Audio only",
+            icon = VIcon.Music,
+            selected = vm.player.audioOnly,
+            onClick = { vm.player.setAudioOnly(!vm.player.audioOnly) },
+        )
+        VeyraChip(
+            label = vm.extracting?.let { "Saving audio $it%" } ?: "Save audio",
+            enabled = vm.extracting == null && vm.player.current != null,
+            onClick = { vm.player.current?.let(vm::saveAudio) },
+        )
+        VeyraChip(label = "Night filter", selected = settings.nightFilter, onClick = { settings.nightFilter = !settings.nightFilter })
+        VeyraChip(label = "Stop", icon = VIcon.Stop, onClick = { vm.player.stop() })
+        VeyraChip(label = "Auto-play next", selected = settings.autoNext, onClick = { vm.updateAutoNext(!settings.autoNext) })
+        VeyraChip(
+            label = "Keep playing in background",
+            selected = settings.backgroundPlay,
+            onClick = { settings.backgroundPlay = !settings.backgroundPlay },
+        )
     }
     SectionTitle("Volume boost")
     OptionRow {

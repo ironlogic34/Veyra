@@ -1,0 +1,378 @@
+package com.ironlogic.veyra.ui.components
+
+import android.app.ActivityManager
+import android.content.Context
+import android.graphics.RuntimeShader
+import android.os.Build
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.ironlogic.veyra.data.FolderAnim
+import com.ironlogic.veyra.data.GlassEffect
+import com.ironlogic.veyra.data.LiquidPalette
+import com.ironlogic.veyra.ui.theme.Motion
+import com.ironlogic.veyra.ui.theme.VeyraColors
+import kotlinx.coroutines.delay
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** The glass look in use on this device (never [GlassEffect.Auto]). */
+val LocalGlass = compositionLocalOf { GlassEffect.Light }
+
+/** "Auto" means full glass where the phone can do it comfortably. */
+fun resolveGlass(context: Context, wanted: GlassEffect): GlassEffect {
+    val capable = Build.VERSION.SDK_INT >= 33
+    return when (wanted) {
+        GlassEffect.Off -> GlassEffect.Off
+        GlassEffect.Light -> GlassEffect.Light
+        GlassEffect.Full -> if (capable) GlassEffect.Full else GlassEffect.Light
+        GlassEffect.Auto -> {
+            val weak = context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
+            if (capable && !weak) GlassEffect.Full else GlassEffect.Light
+        }
+    }
+}
+
+/** The liquid's clock and colours, shared so every glass panel bends exactly what is behind it. */
+object LiquidState {
+    var seconds by mutableFloatStateOf(0f)
+    var width by mutableFloatStateOf(1f)
+    var height by mutableFloatStateOf(1f)
+    var colors by mutableStateOf(listOf(Color(0xFF8E7CFF), Color(0xFFFF7CC0), Color(0xFF4FD8C0)))
+    var base by mutableStateOf(Color(0xFF0A0B10))
+}
+
+/*
+ * A slow, thick colour flow (noise that bends itself), and, when uGlass is 1, a glass lens over
+ * it: near the rounded edge the picture behind is pulled inwards and the rim catches light.
+ */
+private const val LIQUID_SHADER = """
+uniform float2 uRes;
+uniform float2 uOrigin;
+uniform float2 uSize;
+uniform float uRadius;
+uniform float uTime;
+uniform float uGlass;
+uniform float uScale;
+uniform float3 uA;
+uniform float3 uB;
+uniform float3 uC;
+uniform float3 uBase;
+
+float hash(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float top = mix(hash(i), hash(i + float2(1.0, 0.0)), f.x);
+    float bottom = mix(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x);
+    return mix(top, bottom, f.y);
+}
+
+float fbm(float2 p) {
+    float v = 0.0;
+    float a = 0.55;
+    for (int i = 0; i < 3; i++) {
+        v += a * noise(p);
+        p = p * 2.0 + float2(3.1, 1.7);
+        a *= 0.45;
+    }
+    return v;
+}
+
+float3 liquid(float2 xy) {
+    float2 p = xy / max(uRes.x, uRes.y) * 2.4;
+    float t = uTime * 0.035;
+    float2 q = float2(fbm(p + float2(t, t * 0.6)), fbm(p + float2(5.2, 1.3) - float2(t * 0.7, t)));
+    float2 r = float2(
+        fbm(p + 2.6 * q + float2(1.7, 9.2) + float2(t * 0.8, 0.0)),
+        fbm(p + 2.6 * q + float2(8.3, 2.8) - float2(0.0, t * 0.6))
+    );
+    float f = fbm(p + 2.8 * r);
+    float3 col = mix(uBase, uA, smoothstep(0.30, 0.85, f));
+    col = mix(col, uB, smoothstep(0.48, 0.88, q.x) * 0.85);
+    col = mix(col, uC, smoothstep(0.52, 0.92, r.y) * 0.75);
+    return mix(uBase, col, 0.62);
+}
+
+float roundBox(float2 p, float2 hs, float radius) {
+    float2 d = abs(p) - hs + radius;
+    return length(max(d, float2(0.0))) + min(max(d.x, d.y), 0.0) - radius;
+}
+
+half4 main(float2 fragCoord) {
+    float2 xy = fragCoord * uScale;
+    if (uGlass < 0.5) {
+        return half4(half3(liquid(xy)), 1.0);
+    }
+    float2 hs = uSize * 0.5;
+    float2 p = fragCoord - hs;
+    float radius = min(uRadius, min(hs.x, hs.y));
+    float bevel = max(min(min(hs.x, hs.y) * 0.6, uRes.y * 0.035), 1.0);
+    float d = roundBox(p, hs, radius);
+    float edge = clamp(1.0 + d / bevel, 0.0, 1.0);
+    float2 grad = float2(
+        roundBox(p + float2(1.0, 0.0), hs, radius) - roundBox(p - float2(1.0, 0.0), hs, radius),
+        roundBox(p + float2(0.0, 1.0), hs, radius) - roundBox(p - float2(0.0, 1.0), hs, radius)
+    );
+    float2 n = grad / max(length(grad), 0.001);
+    float2 bend = -n * edge * edge * bevel * 3.2;
+    float3 col = liquid(uOrigin + fragCoord + bend);
+    float light = max(dot(n, float2(-0.55, -0.83)), 0.0);
+    float back = max(dot(n, float2(0.55, 0.83)), 0.0);
+    col += pow(edge, 5.0) * (0.04 + 0.30 * light + 0.12 * back);
+    col = mix(col, float3(1.0), 0.035);
+    return half4(half3(clamp(col, float3(0.0), float3(1.0))), 1.0);
+}
+"""
+
+private fun newShader(): RuntimeShader? =
+    if (Build.VERSION.SDK_INT >= 33) runCatching { RuntimeShader(LIQUID_SHADER) }.getOrNull() else null
+
+private fun setColors(shader: RuntimeShader) {
+    if (Build.VERSION.SDK_INT < 33) return
+    val colors = LiquidState.colors
+    val base = LiquidState.base
+    shader.setFloatUniform("uA", colors[0].red, colors[0].green, colors[0].blue)
+    shader.setFloatUniform("uB", colors[1].red, colors[1].green, colors[1].blue)
+    shader.setFloatUniform("uC", colors[2].red, colors[2].green, colors[2].blue)
+    shader.setFloatUniform("uBase", base.red, base.green, base.blue)
+}
+
+/**
+ * The moving colour behind the whole app. It is soft, so it is drawn at a third of the screen's
+ * size and stretched up, which keeps it cheap. Below Android 13 it is three drifting blobs.
+ */
+@Composable
+fun LiquidBackground(palette: LiquidPalette, speed: Float, modifier: Modifier = Modifier) {
+    val colors = if (palette.colors.size >= 3) {
+        palette.colors.map { Color(it) }
+    } else {
+        listOf(VeyraColors.Violet, VeyraColors.Pink, Color.hsv((VeyraColors.hueNow + 200f).mod(360f), 0.65f, 0.95f))
+    }
+    val base = VeyraColors.Bg
+    LaunchedEffect(colors, base) {
+        LiquidState.colors = colors
+        LiquidState.base = base
+    }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(speed, owner) {
+        if (speed <= 0f) return@LaunchedEffect
+        // Only moves while the app is visible; about 20 steps a second is plenty for something this slow.
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(50)
+                LiquidState.seconds = (LiquidState.seconds + 0.05f * speed) % 3600f
+            }
+        }
+    }
+    val shader = remember { newShader() }
+    BoxWithConstraints(
+        modifier.onSizeChanged {
+            LiquidState.width = it.width.toFloat()
+            LiquidState.height = it.height.toFloat()
+        },
+    ) {
+        if (shader != null && Build.VERSION.SDK_INT >= 33) {
+            Canvas(
+                Modifier
+                    .size(maxWidth / 3, maxHeight / 3)
+                    .graphicsLayer {
+                        scaleX = 3f
+                        scaleY = 3f
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    },
+            ) {
+                shader.setFloatUniform("uRes", size.width * 3f, size.height * 3f)
+                shader.setFloatUniform("uOrigin", 0f, 0f)
+                shader.setFloatUniform("uSize", size.width, size.height)
+                shader.setFloatUniform("uRadius", 0f)
+                shader.setFloatUniform("uTime", LiquidState.seconds)
+                shader.setFloatUniform("uGlass", 0f)
+                shader.setFloatUniform("uScale", 3f)
+                setColors(shader)
+                drawRect(ShaderBrush(shader))
+            }
+        } else {
+            Canvas(Modifier.size(maxWidth, maxHeight)) {
+                drawRect(LiquidState.base)
+                val t = LiquidState.seconds * 0.05f
+                LiquidState.colors.forEachIndexed { i, color ->
+                    val center = Offset(
+                        size.width * (0.5f + 0.38f * sin(t * (1f + i * 0.3f) + i * 2.1f)),
+                        size.height * (0.5f + 0.38f * cos(t * (0.8f + i * 0.2f) + i * 1.3f)),
+                    )
+                    val radius = size.maxDimension * 0.55f
+                    drawCircle(
+                        Brush.radialGradient(listOf(color.copy(alpha = 0.34f), Color.Transparent), center, radius),
+                        radius,
+                        center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Draws the liquid behind a panel as seen through glass shaped like [shape]. */
+@Composable
+fun Modifier.liquidLens(shape: Shape): Modifier {
+    val shader = remember { newShader() } ?: return this
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    return this
+        .onGloballyPositioned { origin = it.positionInRoot() }
+        .drawBehind {
+            if (Build.VERSION.SDK_INT >= 33) {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                val radius = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: 0f
+                shader.setFloatUniform("uRes", LiquidState.width, LiquidState.height)
+                shader.setFloatUniform("uOrigin", origin.x, origin.y)
+                shader.setFloatUniform("uSize", size.width, size.height)
+                shader.setFloatUniform("uRadius", radius)
+                shader.setFloatUniform("uTime", LiquidState.seconds)
+                shader.setFloatUniform("uGlass", 1f)
+                shader.setFloatUniform("uScale", 1f)
+                setColors(shader)
+                drawRect(ShaderBrush(shader))
+            }
+        }
+}
+
+// ---- slime edges ---------------------------------------------------------------------------------
+
+/**
+ * A sideways strip whose ends behave like a viewport made of slime: instead of being cut in half,
+ * an item that reaches an edge squashes into a droplet there, and stretches back out when you drag
+ * it into view. Put the given modifier on each item.
+ */
+@Composable
+fun EdgeStrip(
+    modifier: Modifier = Modifier,
+    spacing: Dp = 8.dp,
+    drop: Dp = 30.dp,
+    content: @Composable (tuck: Modifier) -> Unit,
+) {
+    val scroll = rememberScrollState()
+    var viewport by remember { mutableIntStateOf(0) }
+    val dropPx = with(LocalDensity.current) { drop.toPx() }
+    val tuck = Modifier.tuck(scroll, { viewport }, dropPx)
+    Box(modifier.onSizeChanged { viewport = it.width }, contentAlignment = Alignment.CenterStart) {
+        Row(
+            Modifier.horizontalScroll(scroll),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+        ) {
+            content(tuck)
+        }
+    }
+}
+
+private fun Modifier.tuck(scroll: ScrollState, viewport: () -> Int, dropPx: Float): Modifier = composed {
+    var left by remember { mutableFloatStateOf(0f) }
+    var width by remember { mutableFloatStateOf(0f) }
+    // onPlaced comes first, so it reports where the item really is, before it gets squashed.
+    this
+        .onPlaced {
+            left = it.positionInParent().x
+            width = it.size.width.toFloat()
+        }
+        .graphicsLayer {
+            val view = viewport().toFloat()
+            if (view <= 0f || width <= 0f) return@graphicsLayer
+            val drop = minOf(dropPx, width)
+            val x = left - scroll.value
+            var shown = width
+            var target = x
+            var gone = 0f
+            if (x + width > view && x > 0f) {
+                shown = (view - x).coerceIn(drop, width)
+                target = view - shown
+                gone = ((x - (view - drop)) / width).coerceIn(0f, 1f)
+            } else if (x < 0f && x + width < view) {
+                shown = (x + width).coerceIn(drop, width)
+                target = 0f
+                gone = ((drop - (x + width)) / width).coerceIn(0f, 1f)
+            }
+            val squash = (shown / width).coerceIn(0f, 1f)
+            transformOrigin = TransformOrigin(0f, 0.5f)
+            scaleX = squash
+            scaleY = 1f + (1f - squash) * 0.14f
+            val visible = (1f - gone * 1.4f).coerceIn(0f, 1f)
+            alpha = visible * (0.55f + 0.45f * squash)
+            // Fully tucked items are moved away so that they never catch a tap.
+            translationX = if (visible <= 0.02f) 100_000f else target - x
+        }
+}
+
+// ---- opening a folder ----------------------------------------------------------------------------
+
+/** How the new folder's contents replace the old ones. [direction] is +1 deeper, -1 back. */
+fun <S> AnimatedContentTransitionScope<S>.folderTransform(anim: FolderAnim, direction: Int): ContentTransform =
+    when (anim) {
+        FolderAnim.Fluid -> (
+            fadeIn(Motion.effects()) +
+                scaleIn(spring(dampingRatio = 0.62f, stiffness = 300f), 0.82f, TransformOrigin(0f, 0.15f))
+            ) togetherWith (fadeOut(tween(110)) + scaleOut(tween(180), 1.05f))
+        FolderAnim.Slide -> (
+            slideInHorizontally(Motion.spatial()) { it * direction } + fadeIn(Motion.effects())
+            ) togetherWith (slideOutHorizontally(Motion.spatial()) { -it * direction / 3 } + fadeOut(tween(160)))
+        FolderAnim.Bracket -> (
+            expandVertically(tween(420, easing = FastOutSlowInEasing), Alignment.CenterVertically) + fadeIn(Motion.effects())
+            ) togetherWith fadeOut(tween(110))
+    }

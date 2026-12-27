@@ -1,5 +1,26 @@
 package com.ironlogic.veyra.ui
 
+import com.ironlogic.veyra.ui.screens.SearchOverlay
+import com.ironlogic.veyra.ui.components.resolveGlass
+import com.ironlogic.veyra.ui.components.LocalGlass
+import com.ironlogic.veyra.ui.components.LiquidBackground
+import com.ironlogic.veyra.data.GlassEffect
+import androidx.compose.ui.draw.blur
+import androidx.compose.animation.core.animateDpAsState
+import androidx.activity.result.IntentSenderRequest
+import android.app.Activity
+import com.ironlogic.veyra.ui.screens.NowPlaying
+import com.ironlogic.veyra.ui.screens.MusicDialogs
+import com.ironlogic.veyra.ui.screens.CastDialog
+import com.ironlogic.veyra.ui.screens.CastBar
+import com.ironlogic.veyra.ui.nav.Destination
+import com.ironlogic.veyra.data.PlayerOrientation
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.spring
 import android.Manifest
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -70,39 +91,69 @@ fun VeyraApp(vm: VeyraViewModel) {
     val bigScreen = config.smallestScreenWidthDp >= 600
     val useTabletLayout = bigScreen && config.screenWidthDp > config.screenHeightDp
 
-    val permission = if (Build.VERSION.SDK_INT >= 33) {
+    val videoPermission = if (Build.VERSION.SDK_INT >= 33) {
         Manifest.permission.READ_MEDIA_VIDEO
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
-    var granted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED,
-        )
+    val audioPermission = if (Build.VERSION.SDK_INT >= 33) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
     }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        granted = it
+    fun has(permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    var granted by remember { mutableStateOf(has(videoPermission)) }
+    var audioGranted by remember { mutableStateOf(has(audioPermission)) }
+    val wanted = remember { arrayOf(videoPermission, audioPermission).distinct().toTypedArray() }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        granted = has(videoPermission)
+        audioGranted = has(audioPermission)
     }
     val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.openUri(uri)
     }
-    LaunchedEffect(Unit) {
-        if (!granted) permissionLauncher.launch(permission)
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.addFolder(uri)
     }
-    LaunchedEffect(granted) {
-        if (granted) vm.loadLibrary()
+    LaunchedEffect(Unit) {
+        if (!granted || !audioGranted) permissionLauncher.launch(wanted)
+    }
+    LaunchedEffect(granted, audioGranted) {
+        vm.onPermissions(granted, audioGranted)
+    }
+    // Permission can also be granted from the system settings while we are away.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        granted = has(videoPermission)
+        audioGranted = has(audioPermission)
     }
 
     val actions = LibraryActions(
         granted = granted,
-        requestPermission = { permissionLauncher.launch(permission) },
-        openFile = { openLauncher.launch(arrayOf("video/*")) },
+        audioGranted = audioGranted,
+        requestPermission = { permissionLauncher.launch(wanted) },
+        openFile = {
+            vm.pickingFile = true
+            openLauncher.launch(arrayOf("video/*"))
+        },
+        addFolder = {
+            vm.pickingFile = true
+            folderLauncher.launch(null)
+        },
     )
 
     // Fullscreen (tablet), the phone's player page and picture-in-picture all hide the system bars.
     val onPlayerPage = vm.stack.last() == Route.Player
     val immersive = vm.fullscreen || onPlayerPage || vm.inPip
-    FullscreenEffect(immersive = immersive, rotateToLandscape = immersive && !bigScreen && !vm.inPip)
+    val orientation = when {
+        !immersive || bigScreen || vm.inPip -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        vm.settings.orientation == PlayerOrientation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        vm.settings.orientation == PlayerOrientation.Auto && vm.player.videoHeight > vm.player.videoWidth ->
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+    FullscreenEffect(immersive = immersive, orientation = orientation)
     BackHandler(enabled = vm.fullscreen) {
         vm.player.pause()
         vm.fullscreen = false
@@ -119,17 +170,50 @@ fun VeyraApp(vm: VeyraViewModel) {
         }
     }
 
+    // A video that arrived from another device (cast or streamed) opens the player.
+    var seenArrivals by rememberSaveable { mutableIntStateOf(vm.stream.arrivals) }
+    LaunchedEffect(vm.stream.arrivals) {
+        if (vm.stream.arrivals > seenArrivals) {
+            vm.playerLocked = false
+            vm.nowPlayingOpen = false
+            if (!useTabletLayout) vm.push(Route.Player) else vm.destination = Destination.Video
+        }
+        seenArrivals = vm.stream.arrivals
+    }
+
+    // Renaming a real file needs the user's yes; Android shows its own question for that.
+    val writeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        vm.onWriteResult(it.resultCode == Activity.RESULT_OK)
+    }
+    LaunchedEffect(vm.writeRequest) {
+        val request = vm.writeRequest ?: return@LaunchedEffect
+        vm.writeRequestShown()
+        vm.pickingFile = true
+        writeLauncher.launch(IntentSenderRequest.Builder(request).build())
+    }
+
     var splashDone by rememberSaveable { mutableStateOf(Motion.splash == SplashStyle.Off) }
 
+    val liquid = vm.settings.backgroundStyle == BackgroundStyle.Liquid
     val background = when (vm.settings.backgroundStyle) {
         BackgroundStyle.Aurora -> Modifier.background(
             Brush.verticalGradient(listOf(VeyraColors.Bg, VeyraColors.Deep)),
         )
-        BackgroundStyle.Plain, BackgroundStyle.Amoled -> Modifier.background(VeyraColors.Bg)
+        BackgroundStyle.Liquid, BackgroundStyle.Plain, BackgroundStyle.Amoled -> Modifier.background(VeyraColors.Bg)
     }
+    // Panels can only bend the liquid when the liquid is what lies behind them.
+    val glass = resolveGlass(context, vm.settings.glassEffect).let {
+        if (!liquid && it == GlassEffect.Full) GlassEffect.Light else it
+    }
+    // Search floats over the app, which goes out of focus behind it (Android 12 and newer).
+    val blur by animateDpAsState(if (vm.searchOpen) 18.dp else 0.dp, label = "searchBlur")
 
-    CompositionLocalProvider(LocalButtonRadius provides vm.settings.buttonRadius) {
+    CompositionLocalProvider(LocalButtonRadius provides vm.settings.buttonRadius, LocalGlass provides glass) {
         Box(Modifier.fillMaxSize().then(background)) {
+            Box(Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier)) {
+            if (liquid && !vm.fullscreen && !vm.inPip) {
+                LiquidBackground(vm.settings.liquidPalette, vm.settings.liquidSpeed, Modifier.fillMaxSize())
+            }
             if (vm.fullscreen || vm.inPip) {
                 VideoPlayerBox(
                     vm = vm,
@@ -145,7 +229,7 @@ fun VeyraApp(vm: VeyraViewModel) {
                     stack = vm.stack,
                     onBack = { vm.pop() },
                     gestureEnabled = !vm.playerLocked,
-                    pageBackground = background,
+                    pageBackground = { route -> if (liquid && route == Route.Home) Modifier else background },
                     modifier = Modifier.fillMaxSize(),
                 ) { route ->
                     when (route) {
@@ -171,8 +255,39 @@ fun VeyraApp(vm: VeyraViewModel) {
                     }
                 }
             }
+            }
+
+            if (!vm.inPip && !vm.fullscreen) {
+                SearchOverlay(vm) { item, queue ->
+                    vm.playVideo(item, queue)
+                    vm.destination = Destination.Video
+                    if (!useTabletLayout && vm.stack.last() != Route.Player) vm.push(Route.Player)
+                }
+            }
+
+            // The full music player slides up over everything.
+            AnimatedVisibility(
+                visible = vm.nowPlayingOpen && !vm.inPip,
+                enter = slideInVertically(spring(dampingRatio = 0.9f, stiffness = 480f)) { it },
+                exit = slideOutVertically(spring(dampingRatio = 0.94f, stiffness = 460f)) { it },
+            ) {
+                NowPlaying(vm)
+            }
+
+            if (!vm.inPip) {
+                CastBar(
+                    vm,
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .widthIn(max = 520.dp)
+                        .padding(10.dp),
+                )
+            }
 
             DetailsDialog(vm)
+            MusicDialogs(vm)
+            CastDialog(vm)
 
             // Short message pill, e.g. "Screenshot saved".
             AnimatedVisibility(
@@ -199,12 +314,12 @@ fun VeyraApp(vm: VeyraViewModel) {
     }
 }
 
-/** Hides the system bars when [immersive]; on phones the player also turns to landscape. */
+/** Hides the system bars when [immersive] and turns a phone the way the player wants. */
 @Composable
-private fun FullscreenEffect(immersive: Boolean, rotateToLandscape: Boolean) {
+private fun FullscreenEffect(immersive: Boolean, orientation: Int) {
     val view = LocalView.current
     val context = LocalContext.current
-    DisposableEffect(immersive, rotateToLandscape) {
+    DisposableEffect(immersive, orientation) {
         val activity = context.findActivity()
         val window = activity?.window
         if (window != null) {
@@ -216,11 +331,7 @@ private fun FullscreenEffect(immersive: Boolean, rotateToLandscape: Boolean) {
                 controller.show(WindowInsetsCompat.Type.systemBars())
             }
         }
-        activity?.requestedOrientation = if (rotateToLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
+        activity?.requestedOrientation = orientation
         onDispose { }
     }
 }

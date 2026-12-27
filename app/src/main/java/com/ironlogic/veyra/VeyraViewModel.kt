@@ -1,25 +1,51 @@
 package com.ironlogic.veyra
 
 import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.net.Uri
+import android.content.ContentValues
+import android.content.IntentSender
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.geometry.Offset
+import java.io.File
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.ironlogic.veyra.data.AppSettings
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.ironlogic.veyra.data.AudioExtractor
 import com.ironlogic.veyra.data.Comment
+import com.ironlogic.veyra.data.CustomButton
+import com.ironlogic.veyra.data.DetailsStore
+import com.ironlogic.veyra.util.Search
 import com.ironlogic.veyra.data.DayWatch
 import com.ironlogic.veyra.data.LibraryLoader
-import com.ironlogic.veyra.data.NotesStore
-import com.ironlogic.veyra.data.ProgressStore
+import com.ironlogic.veyra.data.MusicLibrary
+import com.ironlogic.veyra.data.MusicShelf
+import com.ironlogic.veyra.data.SortKey
+import com.ironlogic.veyra.data.Track
 import com.ironlogic.veyra.data.SwipeAction
 import com.ironlogic.veyra.data.VideoItem
-import com.ironlogic.veyra.data.WatchStats
 import com.ironlogic.veyra.player.AspectMode
-import com.ironlogic.veyra.player.VeyraPlayer
+import com.ironlogic.veyra.player.PlaybackCore
+import com.ironlogic.veyra.player.PlaybackService
+import com.ironlogic.veyra.stream.Hosting
+import com.ironlogic.veyra.stream.Peer
+import com.ironlogic.veyra.stream.StreamApi
 import com.ironlogic.veyra.ui.nav.Destination
+import com.ironlogic.veyra.ui.nav.MusicSection
 import com.ironlogic.veyra.ui.nav.Route
 import com.ironlogic.veyra.ui.nav.SettingsCategory
 import com.ironlogic.veyra.ui.theme.Motion
@@ -27,21 +53,66 @@ import com.ironlogic.veyra.ui.theme.VeyraColors
 import com.ironlogic.veyra.util.FolderPath
 import com.ironlogic.veyra.util.ResumeLogic
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /** Holds everything the screens need. The player lives here so it survives rotation. */
 class VeyraViewModel(app: Application) : AndroidViewModel(app) {
 
+    private val core = PlaybackCore.get(app)
+
     /** Every user setting. Reading one in a composable keeps the UI in sync with it. */
-    val settings = AppSettings(app)
+    val settings = core.settings
 
-    private val progress = ProgressStore(app)
-    private val stats = WatchStats(app)
-    private val notes = NotesStore(app)
+    private val progress = core.progress
+    private val stats = core.stats
+    private val notes = core.notes
+    private val details = DetailsStore(app)
 
-    val player = VeyraPlayer(app, progress, stats)
+    val player = core.video
+    val music = core.music
+    val shelf = MusicShelf(core.musicStore)
+    val musicStore = core.musicStore
+    val stream = core.stream
+    /** The "cast to which device?" dialog is open. */
+    var castPickerOpen by mutableStateOf(false)
+
+    /** Connecting a controller is what starts the media notification service. */
+    private val controller = MediaController.Builder(
+        app,
+        SessionToken(app, ComponentName(app, PlaybackService::class.java)),
+    ).buildAsync()
+
+    // ---- music screen state -------------------------------------------------------------------
+    var nowPlayingOpen by mutableStateOf(false)
+    /** A system file picker is open, so leaving the app for it must not start picture-in-picture. */
+    var pickingFile = false
+    var musicSection by mutableStateOf(MusicSection.Songs)
+    /** The album, artist, folder or playlist opened inside the current section (null = the list). */
+    var musicGroup by mutableStateOf<String?>(null)
+    var musicQuery by mutableStateOf("")
+    var videoQuery by mutableStateOf("")
+    /** The song whose "add to playlist" / edit dialog is open. */
+    var playlistTarget by mutableStateOf<Track?>(null)
+    var editTarget by mutableStateOf<Track?>(null)
+
+    private var videoGranted = false
+    private var audioGranted = false
+    private var reloadJob: Job? = null
+
+    private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            // Many changes arrive at once while files are copied, so wait for them to settle.
+            reloadJob?.cancel()
+            reloadJob = viewModelScope.launch {
+                delay(1_200)
+                refreshLibraries()
+            }
+        }
+    }
 
     // ---- navigation -------------------------------------------------------------------------
     var destination by mutableStateOf(Destination.Video)
@@ -96,10 +167,17 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     var loading by mutableStateOf(false)
         private set
 
-    /** Tablet: first-level folder selected in the Folder column (null = first one). */
-    var selectedTop by mutableStateOf<String?>(null)
-    /** Tablet: sub-folder chip selected in the Sub Folder panel (null = all). */
-    var selectedSub by mutableStateOf<String?>(null)
+    /** Tablet: the folder that is open; "" is the top of the library. */
+    var folderPath by mutableStateOf("")
+    /** +1 when the last move went deeper, -1 when it went back; the folder animation uses it. */
+    var folderDirection by mutableIntStateOf(1)
+        private set
+
+    fun openFolder(path: String) {
+        folderDirection = if (path.length >= folderPath.length) 1 else -1
+        folderPath = path
+    }
+
     /** Phone: full folder path chip (null = all). */
     var phoneFolder by mutableStateOf<String?>(null)
 
@@ -117,28 +195,13 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     var comments by mutableStateOf<List<Comment>>(emptyList())
         private set
 
-    // ---- sleep timer ------------------------------------------------------------------------
-    /** Uptime (ms) at which playback will pause, or null when no timer is running. */
-    var sleepAtUptimeMs by mutableStateOf<Long?>(null)
-        private set
-    /** Pause when the current video ends. */
-    var sleepAfterVideo by mutableStateOf(false)
-        private set
+    // ---- sleep timer (shared with background playback) -----------------------------------------
+    val sleepAtUptimeMs: Long? get() = core.sleepAtUptimeMs
+    val sleepAfterVideo: Boolean get() = core.sleepAfterCurrent
 
-    fun startSleepTimer(minutes: Int) {
-        sleepAfterVideo = false
-        sleepAtUptimeMs = SystemClock.elapsedRealtime() + minutes * 60_000L
-    }
-
-    fun sleepWhenVideoEnds() {
-        sleepAtUptimeMs = null
-        sleepAfterVideo = true
-    }
-
-    fun cancelSleep() {
-        sleepAtUptimeMs = null
-        sleepAfterVideo = false
-    }
+    fun startSleepTimer(minutes: Int) = core.startSleepTimer(minutes)
+    fun sleepWhenVideoEnds() = core.sleepWhenCurrentEnds()
+    fun cancelSleep() = core.cancelSleep()
 
     // ---- setting shortcuts used by several screens -----------------------------------------
     val aspectMode: AspectMode get() = settings.aspectMode
@@ -151,46 +214,122 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         VeyraColors.settings = settings
         Motion.settings = settings
 
-        player.autoResume = settings.autoResume
-        player.setVolumeBoost(settings.volumeBoostDb)
-
         viewModelScope.launch {
-            var n = 0
             while (true) {
-                delay(250)
-                player.tick()
-                checkSleep()
-                n++
-                if (n % 20 == 0) {
-                    week = stats.last7()
-                    refreshContinue()
+                week = stats.last7()
+                refreshContinue()
+                delay(5_000)
+            }
+        }
+        // Keeps description and comments with the video, also after Next or auto-advance.
+        viewModelScope.launch {
+            snapshotFlow { player.current?.id }.collect { loadNotes() }
+        }
+        viewModelScope.launch {
+            snapshotFlow { core.notice }.collect {
+                if (it != null) {
+                    showMessage(it)
+                    core.notice = null
                 }
             }
         }
+        viewModelScope.launch {
+            while (true) {
+                delay(3_000)
+                syncComments()
+            }
+        }
+        val resolver = app.contentResolver
+        resolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
+        resolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
     }
 
-    private fun checkSleep() {
-        val at = sleepAtUptimeMs
-        if (at != null && SystemClock.elapsedRealtime() >= at) {
-            player.pause()
-            cancelSleep()
-            showMessage("Sleep timer: paused")
-        }
-        if (sleepAfterVideo && player.durationMs > 0 && player.positionMs >= player.durationMs - 600L) {
-            player.pause()
-            cancelSleep()
-            showMessage("Sleep timer: paused")
-        }
+    /** Called by the screen whenever permissions are (re)checked. */
+    fun onPermissions(video: Boolean, audio: Boolean) {
+        videoGranted = video
+        audioGranted = audio
+        refreshLibraries()
+    }
+
+    fun refreshLibraries() {
+        if (videoGranted || settings.extraFolders.isNotEmpty()) loadLibrary()
+        if (audioGranted || settings.extraFolders.isNotEmpty()) loadMusic()
     }
 
     fun loadLibrary() {
         viewModelScope.launch {
             loading = true
-            val found = withContext(Dispatchers.IO) { LibraryLoader.load(getApplication()) }
+            val folders = settings.extraFolders
+            val found = withContext(Dispatchers.IO) {
+                LibraryLoader.load(getApplication(), folders).map { details.apply(it) }
+            }
             videos = found
             loading = false
             refreshContinue()
         }
+    }
+
+    fun loadMusic() {
+        viewModelScope.launch {
+            shelf.loading = true
+            val all = settings.musicAllAudio
+            val folders = settings.extraFolders
+            val found = withContext(Dispatchers.IO) { MusicLibrary.load(getApplication(), all, folders) }
+            shelf.show(found)
+            shelf.loading = false
+            music.restore(shelf.tracks)
+        }
+    }
+
+    /** Lets a picked file be opened again after the app restarts. */
+    fun keepReadAccess(uri: Uri) {
+        runCatching {
+            getApplication<Application>().contentResolver
+                .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    /** Casts whatever is playing here (a video if one is loaded, otherwise the song). */
+    fun castCurrent(peer: Peer) {
+        val video = player.current
+        val song = music.current
+        val useSong = song != null && (music.isPlaying || video == null)
+        val local = if (useSong) song?.uri?.scheme != "http" else video?.uri?.scheme != "http"
+        when {
+            !local -> showMessage("That is already streaming from another device")
+            !useSong && video?.folder == "Opened files" ->
+                showMessage("Only videos in your library can be cast")
+            useSong && song != null -> stream.startCast(peer, "a${song.id}", song.title, music.positionMs)
+            video != null -> stream.startCast(peer, "v${video.id}", video.title, player.positionMs)
+            else -> showMessage("Play something first")
+        }
+        castPickerOpen = false
+    }
+
+    // ---- folders added with the system picker ---------------------------------------------------
+    fun addFolder(tree: Uri) {
+        try {
+            getApplication<Application>().contentResolver
+                .takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            showMessage("That folder cannot be kept")
+            return
+        }
+        settings.extraFolders = settings.extraFolders + tree.toString()
+        refreshLibraries()
+    }
+
+    fun removeFolder(tree: String) {
+        runCatching {
+            getApplication<Application>().contentResolver
+                .releasePersistableUriPermission(Uri.parse(tree), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        settings.extraFolders = settings.extraFolders - tree
+        refreshLibraries()
+    }
+
+    fun editTrack(track: Track, title: String, artist: String) {
+        music.updateTrack(shelf.edit(track, title, artist))
     }
 
     /** A file opened from the picker or from another app ("Open with Veyra"). */
@@ -213,6 +352,17 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         continueList = progress.continueWatching().mapNotNull { byId[it] }.take(10)
     }
 
+    /** Name, date, length or size, as chosen in the sort menu. */
+    fun sortedVideos(list: List<VideoItem>): List<VideoItem> {
+        val order: Comparator<VideoItem> = when (settings.videoSort) {
+            SortKey.Added -> compareBy { it.dateAddedSec }
+            SortKey.Name -> compareBy { it.title.lowercase() }
+            SortKey.Length -> compareBy { it.durationMs }
+            SortKey.Size -> compareBy { it.sizeBytes }
+        }
+        return list.sortedWith(if (settings.videoSortAscending) order else order.reversed())
+    }
+
     fun progressOf(item: VideoItem): Float {
         val dur = progress.duration(item.id).takeIf { it > 0 } ?: item.durationMs
         return ResumeLogic.fraction(progress.position(item.id), dur)
@@ -225,13 +375,14 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     fun relatedTo(item: VideoItem?): List<VideoItem> =
         if (item == null) emptyList() else videos.filter { it.folder == item.folder && it.id != item.id }
 
-    /** The videos the tablet's Sub Folder panel should list. */
-    fun tabletVideos(): List<VideoItem> {
-        val top = selectedTop ?: return emptyList()
-        val sub = selectedSub
-        return videos.filter {
-            FolderPath.top(it.folder) == top && (sub == null || FolderPath.sub(it.folder) == sub)
-        }
+    /**
+     * What the files panel lists for a folder: the files directly in it, or, when it only holds
+     * other folders, everything inside them. The top of the library lists everything.
+     */
+    fun filesIn(path: String): List<VideoItem> {
+        if (path.isEmpty()) return videos
+        val direct = videos.filter { it.folder == path }
+        return direct.ifEmpty { videos.filter { FolderPath.isUnder(it.folder, path) } }
     }
 
     fun phoneVideos(): List<VideoItem> =
@@ -281,8 +432,18 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         settings.invertColors = on
     }
 
+    fun updateAutoNext(on: Boolean) {
+        settings.autoNext = on
+        player.setAutoNext(on)
+    }
+
     fun updateProfileName(name: String) {
         settings.profileName = name
+    }
+
+    /** Lower case letters, digits, dot and underscore only. */
+    fun updateUsername(name: String) {
+        settings.username = name.lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '.' }.take(20)
     }
 
     fun updateVolumeBoost(db: Int) {
@@ -292,9 +453,35 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- description & comments -------------------------------------------------------------
     fun loadNotes() {
-        val id = player.current?.id
-        description = id?.let { notes.description(it) }.orEmpty()
-        comments = id?.let { notes.comments(it) }.orEmpty()
+        val item = player.current
+        description = item?.let { notes.description(it.id) }.orEmpty()
+        comments = when {
+            item == null -> emptyList()
+            item.uri.scheme == "http" -> emptyList() // fetched from the other device below
+            else -> notes.comments(item.id)
+        }
+        if (item?.uri?.scheme == "http") remoteComments("GET", null)
+    }
+
+    /** Comments of a streamed video live on the device that has the file. */
+    private fun remoteComments(method: String, body: JSONObject?, extra: String = "") {
+        val item = player.current ?: return
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) {
+                runCatching {
+                    val answer = StreamApi.request(StreamApi.commentsUrl(item.uri) + extra, method, body)
+                    StreamApi.comments(answer.getJSONArray("comments"))
+                }.getOrNull()
+            }
+            if (list != null && player.current?.id == item.id) comments = list
+        }
+    }
+
+    /** Picks up comments added by a connected device. */
+    private fun syncComments() {
+        val item = player.current ?: return
+        if (item.uri.scheme == "http") remoteComments("GET", null)
+        else if (Hosting.running) comments = notes.comments(item.id)
     }
 
     fun updateDescription(text: String) {
@@ -307,6 +494,10 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         val id = player.current?.id ?: return
         val clean = text.trim()
         if (clean.isEmpty()) return
+        if (player.current?.uri?.scheme == "http") {
+            remoteComments("POST", JSONObject().put("p", player.positionMs).put("t", clean))
+            return
+        }
         comments = comments + Comment(player.positionMs, clean, System.currentTimeMillis())
         notes.setComments(id, comments)
     }
@@ -314,16 +505,293 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteComment(index: Int) {
         val id = player.current?.id ?: return
         if (index !in comments.indices) return
+        if (player.current?.uri?.scheme == "http") {
+            remoteComments("DELETE", null, "&c=${comments[index].createdAt}")
+            return
+        }
         comments = comments.toMutableList().also { it.removeAt(index) }
         notes.setComments(id, comments)
     }
 
+    // ---- file details -----------------------------------------------------------------------
+    /** A system "allow this change?" prompt the Activity has to show. */
+    var writeRequest by mutableStateOf<IntentSender?>(null)
+        private set
+    private var pendingRename: Pair<VideoItem, String>? = null
+
+    fun descriptionOf(item: VideoItem): String =
+        if (item.id == player.current?.id) description else notes.description(item.id)
+
+    /**
+     * Saves what was edited. A new [name] renames the real file where Android allows it (after
+     * asking you); otherwise the new name is kept inside Veyra.
+     */
+    fun saveDetails(
+        item: VideoItem,
+        name: String,
+        dateSec: Long?,
+        shareable: Boolean,
+        tags: List<String>,
+        text: String,
+    ) {
+        notes.setDescription(item.id, text)
+        if (player.current?.id == item.id) description = text
+        val newName = name.trim().replace('/', ' ')
+        val renamed = newName.isNotEmpty() && newName != item.title
+        details.save(item.id, if (renamed) newName else keptTitle(item), dateSec, tags, shareable)
+        val updated = item.copy(
+            title = if (renamed) newName else item.title,
+            dateAddedSec = dateSec ?: item.dateAddedSec,
+            tags = tags,
+            shareable = shareable,
+        )
+        replaceVideo(updated)
+        if (renamed) requestRename(updated, newName) else showMessage("Saved")
+    }
+
+    private fun keptTitle(item: VideoItem): String? =
+        item.title.takeIf { details.apply(item.copy(title = "")).title == it }
+
+    private fun replaceVideo(item: VideoItem) {
+        videos = videos.map { if (it.id == item.id) item else it }
+        player.updateItem(item)
+        if (detailsItem?.id == item.id) detailsItem = item
+        refreshContinue()
+    }
+
+    private fun isMediaStoreVideo(item: VideoItem): Boolean =
+        item.uri.scheme == "content" && item.uri.authority == MediaStore.AUTHORITY
+
+    private fun requestRename(item: VideoItem, newName: String) {
+        if (Build.VERSION.SDK_INT < 30 || !isMediaStoreVideo(item)) {
+            showMessage("Saved. The new name is shown in Veyra only")
+            return
+        }
+        pendingRename = item to newName
+        runCatching {
+            writeRequest = MediaStore.createWriteRequest(
+                getApplication<Application>().contentResolver,
+                listOf(item.uri),
+            ).intentSender
+        }.onFailure {
+            pendingRename = null
+            showMessage("Saved. The new name is shown in Veyra only")
+        }
+    }
+
+    /** The Activity has put the prompt on screen. */
+    fun writeRequestShown() {
+        writeRequest = null
+    }
+
+    fun onWriteResult(allowed: Boolean) {
+        val (item, newName) = pendingRename ?: return
+        pendingRename = null
+        if (!allowed) {
+            showMessage("The file was not renamed; Veyra still shows the new name")
+            return
+        }
+        viewModelScope.launch {
+            val done = withContext(Dispatchers.IO) { renameFile(item, newName) }
+            showMessage(if (done) "File renamed" else "Could not rename the file; the new name is shown in Veyra")
+        }
+    }
+
+    private fun renameFile(item: VideoItem, newName: String): Boolean = runCatching {
+        val resolver = getApplication<Application>().contentResolver
+        val old = resolver.query(item.uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            .orEmpty()
+        val extension = old.substringAfterLast('.', "")
+        val clean = newName.replace(Regex("[\\\\/:*?\"<>|]"), " ")
+        val fileName = if (extension.isEmpty() || clean.endsWith(".$extension", true)) clean else "$clean.$extension"
+        val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, fileName) }
+        resolver.update(item.uri, values, null, null) > 0
+    }.getOrDefault(false)
+
+    // ---- saving a video's sound -------------------------------------------------------------
+    /** Percent done while a video's audio is being saved, otherwise null. */
+    var extracting by mutableStateOf<Int?>(null)
+        private set
+
+    fun saveAudio(item: VideoItem) {
+        if (extracting != null) {
+            showMessage("One audio file is already being saved")
+            return
+        }
+        if (item.uri.scheme == "http") {
+            showMessage("Save the audio on the device that has the file")
+            return
+        }
+        extracting = 0
+        showMessage("Saving audio from ${item.title}")
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                AudioExtractor.extract(getApplication(), item.uri, item.title) { percent ->
+                    viewModelScope.launch { if (extracting != null) extracting = percent }
+                }
+            }
+            extracting = null
+            showMessage(result.problem ?: "Audio saved to ${result.where}")
+            if (result.problem == null && audioGranted) loadMusic()
+        }
+    }
+
+    // ---- live search --------------------------------------------------------------------------
+    var searchOpen by mutableStateOf(false)
+    var searchQuery by mutableStateOf("")
+    /** Where the search button is on screen, so the window can grow out of it. */
+    var searchAnchor = Offset.Zero
+
+    fun searchVideos(query: String): List<VideoItem> {
+        if (query.isBlank()) return emptyList()
+        return videos
+            .map { it to Search.score(query, it.title, it.folder, it.tags, notes.description(it.id)) }
+            .filter { it.second > 0 }
+            .sortedWith(compareByDescending<Pair<VideoItem, Int>> { it.second }.thenBy { it.first.title.lowercase() })
+            .map { it.first }
+    }
+
+    /** Every folder of the library (including the ones that only hold other folders) matching [query]. */
+    fun searchFolders(query: String): List<String> {
+        val wanted = query.trim()
+        if (wanted.isEmpty()) return emptyList()
+        val all = LinkedHashSet<String>()
+        videos.forEach { video ->
+            var path = video.folder
+            while (path.isNotEmpty()) {
+                all.add(path)
+                path = FolderPath.parent(path)
+            }
+        }
+        return all.filter { it.substringAfterLast('/').contains(wanted, ignoreCase = true) }
+            .sortedBy { it.lowercase() }
+    }
+
+    fun showFolder(path: String) {
+        searchOpen = false
+        destination = Destination.Video
+        openFolder(path)
+        phoneFolder = path
+    }
+
+    // ---- custom buttons --------------------------------------------------------------------------
+    /** The player owns the video surface, so it takes the picture when this is set. */
+    var screenshotWanted by mutableStateOf(false)
+
+    fun toggleCustomButton(button: CustomButton) {
+        settings.customButtons = CustomButton.toggle(settings.customButtons, button)
+    }
+
+    /** Sleep timer steps for the one-button version: off, 15, 30, 60 minutes, end of video. */
+    fun cycleSleep() {
+        val at = sleepAtUptimeMs
+        when {
+            sleepAfterVideo -> {
+                cancelSleep()
+                showMessage("Sleep timer off")
+            }
+            at == null -> {
+                startSleepTimer(15)
+                showMessage("Pausing in 15 minutes")
+            }
+            else -> {
+                val left = (at - SystemClock.elapsedRealtime()) / 60_000L
+                when {
+                    left < 15 -> {
+                        startSleepTimer(30)
+                        showMessage("Pausing in 30 minutes")
+                    }
+                    left < 30 -> {
+                        startSleepTimer(60)
+                        showMessage("Pausing in 60 minutes")
+                    }
+                    else -> {
+                        sleepWhenVideoEnds()
+                        showMessage("Pausing when this video ends")
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- profile picture -------------------------------------------------------------------------
+    var photo by mutableStateOf<Bitmap?>(null)
+        private set
+
+    private val photoFile: File get() = File(getApplication<Application>().filesDir, "profile.jpg")
+
+    // Its own block, down here: the property above must exist before anything is put into it.
+    init {
+        loadPhoto()
+    }
+
+    private fun loadPhoto() {
+        viewModelScope.launch {
+            photo = if (settings.photoStamp == 0) {
+                null
+            } else {
+                withContext(Dispatchers.IO) { BitmapFactory.decodeFile(photoFile.absolutePath) }
+            }
+        }
+    }
+
+    /** Copies a small square version of the chosen picture into the app. */
+    fun setPhoto(uri: Uri?) {
+        if (uri == null) {
+            photoFile.delete()
+            settings.photoStamp = 0
+            photo = null
+            return
+        }
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { copyPhoto(uri) }
+            if (saved) {
+                settings.photoStamp = settings.photoStamp + 1
+                loadPhoto()
+            } else {
+                showMessage("That picture could not be opened")
+            }
+        }
+    }
+
+    private fun copyPhoto(uri: Uri): Boolean = runCatching {
+        val resolver = getApplication<Application>().contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 512) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val full = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: return@runCatching false
+        val side = minOf(full.width, full.height)
+        val square = Bitmap.createBitmap(full, (full.width - side) / 2, (full.height - side) / 2, side, side)
+        val small = Bitmap.createScaledBitmap(square, minOf(side, 512), minOf(side, 512), true)
+        photoFile.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    }.getOrDefault(false)
+
     // ---- lifecycle --------------------------------------------------------------------------
+    /** Music always carries on; video does only if the user allows it. */
     fun onAppStopped() {
-        player.pause() // background playback comes later with a media service
+        if (!settings.backgroundPlay && !inPip) {
+            player.pause()
+        } else {
+            player.saveProgress()
+            // Nobody can see the picture now (screen off or app hidden), so only play the sound.
+            if (settings.videoOffInBackground) player.setPictureHidden(true)
+        }
+        music.save()
+    }
+
+    fun onAppStarted() {
+        player.setPictureHidden(false)
     }
 
     override fun onCleared() {
-        player.release()
+        getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
+        player.saveProgress()
+        music.save()
+        MediaController.releaseFuture(controller)
+        // The players stay alive in PlaybackCore so sound can continue without the screen.
     }
 }

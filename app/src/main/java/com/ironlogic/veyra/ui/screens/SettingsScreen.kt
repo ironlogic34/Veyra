@@ -1,5 +1,19 @@
 package com.ironlogic.veyra.ui.screens
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.ironlogic.veyra.data.SearchStyle
+import com.ironlogic.veyra.data.FolderAnim
+import com.ironlogic.veyra.data.FolderLayout
+import com.ironlogic.veyra.data.GlassEffect
+import com.ironlogic.veyra.data.LiquidPalette
+import com.ironlogic.veyra.ui.components.IconTap
+import com.ironlogic.veyra.data.SortKey
+import com.ironlogic.veyra.data.PlayerOrientation
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -237,10 +251,31 @@ private fun AppearancePage(vm: VeyraViewModel) {
         }
     }
 
-    Card("Background") {
+    Card("Background", "Liquid is the slow, thick colour flow.") {
         Chips {
             BackgroundStyle.entries.forEach {
                 VeyraChip(it.label, { s.backgroundStyle = it }, selected = s.backgroundStyle == it)
+            }
+        }
+        if (s.backgroundStyle == BackgroundStyle.Liquid) {
+            Label("Liquid colours")
+            Chips {
+                LiquidPalette.entries.forEach {
+                    VeyraChip(it.label, { s.liquidPalette = it }, selected = s.liquidPalette == it)
+                }
+            }
+            Label("Flow speed (all the way left holds it still)")
+            // The bar covers still to 3x.
+            ValueBar(s.liquidSpeed / 3f, if (s.liquidSpeed < 0.05f) "Still" else "${(s.liquidSpeed * 10).roundToInt() / 10f}x") {
+                s.liquidSpeed = if (it < 0.02f) 0f else it * 3f
+            }
+        }
+    }
+
+    Card("Glass effect", "Full bends the liquid at the panel edges (Android 13+). Light or Off save battery.") {
+        Chips {
+            GlassEffect.entries.forEach {
+                VeyraChip(it.label, { s.glassEffect = it }, selected = s.glassEffect == it)
             }
         }
     }
@@ -256,19 +291,15 @@ private fun AppearancePage(vm: VeyraViewModel) {
 
     SwitchRow("Ambient glow", "A soft accent light behind the tablet player", s.ambientGlow) { s.ambientGlow = it }
 
-    Card("Your name", "Shown on the profile card.") {
-        BasicTextField(
-            value = vm.profileName,
-            onValueChange = { vm.updateProfileName(it.take(24)) },
-            singleLine = true,
-            textStyle = TextStyle(color = VeyraColors.TextPrimary, fontSize = 15.sp),
-            cursorBrush = SolidColor(VeyraColors.Violet),
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
-                .padding(12.dp),
-        )
+    var editingProfile by remember { mutableStateOf(false) }
+    Card("Your profile", "Picture, name, username and device ID.") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ProfileAvatar(vm, 44.dp)
+            Spacer(Modifier.width(12.dp))
+            VeyraChip("Edit profile", { editingProfile = true })
+        }
     }
+    if (editingProfile) ProfileEditor(vm) { editingProfile = false }
 }
 
 @Composable
@@ -308,6 +339,64 @@ private fun MotionPage(vm: VeyraViewModel) {
 @Composable
 private fun LibraryPage(vm: VeyraViewModel) {
     val s = vm.settings
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.addFolder(uri)
+    }
+    Card("Your folders", "Added folders are scanned for videos, songs, subtitles and lyrics.") {
+        s.extraFolders.forEach { tree ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    Uri.decode(tree).substringAfterLast(':').ifBlank { "Storage root" },
+                    color = VeyraColors.TextPrimary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                IconTap(VIcon.Close, { vm.removeFolder(tree) }, size = 36.dp)
+            }
+        }
+        Chips {
+            VeyraChip("Add folder", {
+                vm.pickingFile = true
+                picker.launch(null)
+            }, icon = VIcon.Add)
+            VeyraChip("Refresh now", { vm.refreshLibraries() }, icon = VIcon.Refresh)
+        }
+    }
+    Card("Sort videos by") {
+        Chips {
+            SortKey.entries.forEach {
+                VeyraChip(it.label, { s.videoSort = it }, selected = s.videoSort == it)
+            }
+            VeyraChip(if (s.videoSortAscending) "Ascending" else "Descending", {
+                s.videoSortAscending = !s.videoSortAscending
+            })
+        }
+    }
+    Card("Tablet panels", "Which side the folders sit on.") {
+        Chips {
+            FolderLayout.entries.forEach {
+                VeyraChip(it.label, { s.folderLayout = it }, selected = s.folderLayout == it)
+            }
+        }
+    }
+    Card("Opening a folder", "How its contents arrive.") {
+        Chips {
+            FolderAnim.entries.forEach {
+                VeyraChip(it.label, { s.folderAnim = it }, selected = s.folderAnim == it)
+            }
+        }
+    }
+    Card("Search window", "Opened with the search button above Settings.") {
+        Chips {
+            SearchStyle.entries.forEach {
+                VeyraChip(it.label, { s.searchStyle = it }, selected = s.searchStyle == it)
+            }
+        }
+    }
+    SwitchRow("Show all audio", "Include recordings and ringtones in Music", s.musicAllAudio) {
+        s.musicAllAudio = it
+        vm.loadMusic()
+    }
     Card("View") {
         Chips {
             ViewType.entries.forEach {
@@ -335,6 +424,29 @@ private fun LibraryPage(vm: VeyraViewModel) {
 private fun PlaybackPage(vm: VeyraViewModel) {
     val s = vm.settings
     SwitchRow("Resume automatically", "Continue each video from where you stopped", vm.autoResume, vm::updateAutoResume)
+    SwitchRow("Play in background", "Keep a video's sound going when you leave Veyra", s.backgroundPlay) {
+        s.backgroundPlay = it
+    }
+    SwitchRow(
+        "Sound only when the screen is off",
+        "Stops decoding the picture while nobody can see it",
+        s.videoOffInBackground,
+    ) { s.videoOffInBackground = it }
+    Card("Custom options", "Buttons on the tablet strip under the player. The number is the order.") {
+        CustomButtonPicker(vm)
+    }
+    SwitchRow("Night filter", "A warmer, softer picture", s.nightFilter) { s.nightFilter = it }
+    SwitchRow("Pause when the mic is used", "Calls and headphone unplugging always pause", s.pauseOnMic) {
+        s.pauseOnMic = it
+    }
+    SwitchRow("Play the next video", "Turn off to stop at the end of each video", s.autoNext, vm::updateAutoNext)
+    Card("Full-screen direction", "How the phone player turns.") {
+        Chips {
+            PlayerOrientation.entries.forEach {
+                VeyraChip(it.label, { s.orientation = it }, selected = s.orientation == it)
+            }
+        }
+    }
     Card("Default speed") {
         Chips {
             SpeedSteps.forEach {
@@ -408,10 +520,9 @@ private fun GesturesPage(vm: VeyraViewModel) {
 
 @Composable
 private fun AboutPage() {
-    Card("Veyra : Player", "Version 0.2 (V1, video)") {
+    Card("Veyra : Player", "Version 0.4 (video, music and streaming)") {
         Text(
-            "Coming later: thumbnails, folder picker, background playback, subtitle delay, " +
-                "and in V2 music, streaming and casting.",
+            "Your own player: no ads, no accounts, and your files stay on your devices.",
             color = VeyraColors.TextSecondary,
             fontSize = 13.sp,
         )
@@ -514,18 +625,5 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChang
                 ),
             )
         }
-    }
-}
-
-/** Placeholder for destinations that arrive in V2. */
-@Composable
-fun ComingSoonScreen(title: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(title, color = VeyraColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("Arrives in Veyra V2", color = VeyraColors.TextMuted, fontSize = 14.sp)
     }
 }

@@ -1,5 +1,25 @@
 package com.ironlogic.veyra.ui.screens
 
+import com.ironlogic.veyra.ui.components.VeyraChip
+import com.ironlogic.veyra.data.Thumbnails
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.Image
+import android.net.Uri
+import android.media.MediaMetadataRetriever
 import android.app.PictureInPictureParams
 import android.content.ContentValues
 import android.content.Context
@@ -138,7 +158,23 @@ private class PlayerUi {
     var indicator by mutableStateOf<Indicator?>(null)
     var drawerOpen by mutableStateOf(false)
     var unlockHint by mutableStateOf(false)
+    var zoom by mutableFloatStateOf(1f)
+    var pan by mutableStateOf(Offset.Zero)
     private var counter = 0
+
+    fun resetZoom() {
+        zoom = 1f
+        pan = Offset.Zero
+    }
+
+    /** Pinch and two-finger move. The picture can never be dragged off its own frame. */
+    fun applyZoom(factor: Float, move: Offset, width: Int, height: Int) {
+        zoom = (zoom * factor).coerceIn(1f, 5f)
+        val limitX = width * (zoom - 1f) / 2f
+        val limitY = height * (zoom - 1f) / 2f
+        val next = pan + move
+        pan = Offset(next.x.coerceIn(-limitX, limitX), next.y.coerceIn(-limitY, limitY))
+    }
 
     /** Restarts the auto-hide countdown. */
     fun poke() {
@@ -210,6 +246,7 @@ fun VideoPlayerBox(
     DisposableEffect(Unit) {
         onDispose { player.setBoost(false) }
     }
+    LaunchedEffect(player.current?.id) { ui.resetZoom() }
 
     BackHandler(enabled = vm.playerLocked) {
         ui.unlockHint = true
@@ -228,6 +265,11 @@ fun VideoPlayerBox(
     }
 
     fun screenshot() {
+        if (player.audioOnly) {
+            ui.panel = null
+            vm.showMessage("Turn the video on to take a screenshot")
+            return
+        }
         val texture = viewRef[0]?.videoSurfaceView as? TextureView
         val bitmap = if (player.videoWidth > 0 && player.videoHeight > 0) {
             texture?.getBitmap(player.videoWidth, player.videoHeight)
@@ -245,7 +287,15 @@ fun VideoPlayerBox(
         }
     }
 
-    BoxWithConstraints(modifier = modifier.background(Color.Black)) {
+    // The "Screenshot" custom button lives outside the player, so it asks through the view model.
+    LaunchedEffect(vm.screenshotWanted) {
+        if (vm.screenshotWanted) {
+            vm.screenshotWanted = false
+            screenshot()
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.clipToBounds().background(Color.Black)) {
         val original = vm.aspectMode == AspectMode.Original && player.videoWidth > 0 && player.videoHeight > 0
         val videoModifier = if (original) {
             // Real pixel size, centred; only ever shrunk to fit, never enlarged.
@@ -258,7 +308,12 @@ fun VideoPlayerBox(
         }
 
         AndroidView(
-            modifier = videoModifier,
+            modifier = videoModifier.graphicsLayer {
+                scaleX = ui.zoom
+                scaleY = ui.zoom
+                translationX = ui.pan.x
+                translationY = ui.pan.y
+            },
             factory = { ctx ->
                 (LayoutInflater.from(ctx).inflate(R.layout.veyra_player_view, null) as PlayerView)
                     .also {
@@ -276,8 +331,23 @@ fun VideoPlayerBox(
                     view.setLayerType(View.LAYER_TYPE_NONE, null)
                 }
                 styleSubtitles(view, settings.subtitleSize, settings.subtitleBackground)
+                view.subtitleView?.visibility =
+                    if (player.externalSubtitles.isEmpty()) View.VISIBLE else View.GONE
             },
         )
+
+        if (player.externalSubtitles.isNotEmpty()) {
+            FileSubtitles(vm, maxHeight, Modifier.align(Alignment.BottomCenter))
+        }
+
+        // Night filter: a little warm and a little dim, over the picture only.
+        if (settings.nightFilter) {
+            Box(Modifier.fillMaxSize().background(Color(0xFFFF8A00).copy(alpha = 0.14f)))
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.12f)))
+        }
+        if (player.audioOnly && player.current != null) {
+            AudioOnlyCover(player)
+        }
 
         // The small picture-in-picture window shows only the video.
         if (vm.inPip) return@BoxWithConstraints
@@ -351,6 +421,17 @@ fun VideoPlayerBox(
                         onClick = onToggleFullscreen,
                     )
                 }
+                if (player.current != null) {
+                    PlayerButton(
+                        icon = VIcon.Music,
+                        active = player.audioOnly,
+                        onClick = {
+                            player.setAudioOnly(!player.audioOnly)
+                            ui.flash(VIcon.Music, if (player.audioOnly) "Audio only" else "Video on")
+                            ui.poke()
+                        },
+                    )
+                }
                 PlayerButton(icon = VIcon.Settings, onClick = { ui.open(PanelSection.All) })
             }
         }
@@ -409,6 +490,20 @@ fun VideoPlayerBox(
                     }
                 }
             }
+        }
+
+        // ---- zoom reset and frame preview while seeking ----
+        if (ui.zoom > 1.01f && controlsOn) {
+            VeyraChip(
+                label = "Reset zoom (${(ui.zoom * 10).roundToInt() / 10f}x)",
+                onClick = { ui.resetZoom() },
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp),
+            )
+        }
+        val scrub = ui.scrubMs
+        val playing = player.current
+        if (scrub != null && playing != null && playing.uri.scheme != "http") {
+            SeekPreview(playing.uri, scrub, Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp))
         }
 
         // ---- indicators ----
@@ -526,6 +621,22 @@ fun VideoPlayerBox(
     }
 }
 
+/** What is on screen while the picture is switched off and only the sound plays. */
+@Composable
+private fun AudioOnlyCover(player: VeyraPlayer) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Column(
+            Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            VIconImage(VIcon.Music, Modifier.size(52.dp), VeyraColors.Violet)
+            Text("Audio only", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("The picture is off to save battery", color = VeyraColors.TextSecondary, fontSize = 12.sp)
+        }
+    }
+}
+
 // ---- gestures -----------------------------------------------------------------------------------
 
 @Composable
@@ -538,6 +649,21 @@ private fun GestureLayer(vm: VeyraViewModel, ui: PlayerUi, sys: SystemControls) 
     Box(
         Modifier
             .fillMaxSize()
+            // First in the chain, so two fingers are claimed before tap and drag see them.
+            .pointerInput(locked) {
+                if (locked) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } >= 2) {
+                            ui.applyZoom(event.calculateZoom(), event.calculatePan(), size.width, size.height)
+                            ui.scrubMs = null
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
             .pointerInput(locked, settings.gestureDoubleTap, settings.gestureLongPress) {
                 val onDouble: ((Offset) -> Unit)? = if (!locked && settings.gestureDoubleTap) {
                     { offset ->
@@ -641,6 +767,68 @@ private fun GestureLayer(vm: VeyraViewModel, ui: PlayerUi, sys: SystemControls) 
                     },
                 )
             },
+    )
+}
+
+// ---- subtitle file and seek preview --------------------------------------------------------------
+
+/** Draws the loaded .srt/.vtt line. Kept separate so the clock only redraws this part. */
+@Composable
+private fun FileSubtitles(vm: VeyraViewModel, boxHeight: Dp, modifier: Modifier = Modifier) {
+    val text = vm.player.subtitleAt(vm.player.positionMs) ?: return
+    val scale = when (vm.settings.subtitleSize) {
+        0 -> 0.042f
+        2 -> 0.068f
+        else -> 0.053f
+    }
+    val size = with(LocalDensity.current) { (boxHeight * scale).toSp() }
+    Text(
+        text = text,
+        color = Color.White,
+        fontSize = size,
+        lineHeight = size * 1.25f,
+        textAlign = TextAlign.Center,
+        style = TextStyle(shadow = Shadow(Color.Black, Offset(1f, 2f), 6f)),
+        modifier = modifier
+            .padding(start = 24.dp, end = 24.dp, bottom = boxHeight * 0.08f)
+            .background(
+                if (vm.settings.subtitleBackground) Color.Black.copy(alpha = 0.6f) else Color.Transparent,
+                RoundedCornerShape(6.dp),
+            )
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+/** The frame at the position being scrubbed to. */
+@Composable
+private fun SeekPreview(uri: Uri, positionMs: Long, modifier: Modifier = Modifier) {
+    val context = LocalContext.current.applicationContext
+    var frame by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
+    val step = positionMs / 2_000L // one new frame for every two seconds moved
+    LaunchedEffect(uri, step) {
+        val bitmap = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                retriever.getFrameAtTime(step * 2_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?.let { Thumbnails.shrink(it, 360) }
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+        if (bitmap != null) frame = bitmap.asImageBitmap()
+    }
+    val image = frame ?: return
+    Image(
+        bitmap = image,
+        contentDescription = null,
+        modifier = modifier
+            .width(170.dp)
+            .aspectRatio(image.width.toFloat() / image.height.coerceAtLeast(1))
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, VeyraColors.GlassBorder, RoundedCornerShape(12.dp)),
     )
 }
 

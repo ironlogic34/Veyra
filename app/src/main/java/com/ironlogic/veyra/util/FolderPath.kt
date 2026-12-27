@@ -24,4 +24,26 @@ object FolderPath {
             .removePrefix("/sdcard/")
         return normalize(withoutPrefix.substringBeforeLast('/', ""))
     }
+
+    /** The folder one level up; "" is the top of the library. */
+    fun parent(path: String): String = if ('/' in path) path.substringBeforeLast('/') else ""
+
+    /** True when [folder] is [path] or lies somewhere inside it. "" contains everything. */
+    fun isUnder(folder: String, path: String): Boolean =
+        path.isEmpty() || folder == path || folder.startsWith("$path/")
+
+    /**
+     * The folders directly inside [path], each with the number of files anywhere inside it.
+     * [folders] holds one entry per file.
+     */
+    fun children(folders: List<String>, path: String): List<Pair<String, Int>> {
+        val counts = LinkedHashMap<String, Int>()
+        for (folder in folders) {
+            if (!isUnder(folder, path) || folder == path) continue
+            val rest = if (path.isEmpty()) folder else folder.substring(path.length + 1)
+            val child = if (path.isEmpty()) rest.substringBefore('/') else "$path/${rest.substringBefore('/')}"
+            counts[child] = (counts[child] ?: 0) + 1
+        }
+        return counts.map { it.key to it.value }
+    }
 }

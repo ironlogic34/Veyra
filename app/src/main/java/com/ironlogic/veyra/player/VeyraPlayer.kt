@@ -2,6 +2,7 @@ package com.ironlogic.veyra.player
 
 import android.content.Context
 import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -9,8 +10,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -18,10 +21,18 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import com.ironlogic.veyra.data.ProgressStore
+import com.ironlogic.veyra.data.SubtitleStore
 import com.ironlogic.veyra.data.TrackOption
 import com.ironlogic.veyra.data.VideoItem
 import com.ironlogic.veyra.data.WatchStats
 import com.ironlogic.veyra.util.ResumeLogic
+import com.ironlogic.veyra.util.TimedLine
+import com.ironlogic.veyra.util.TimedText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -34,7 +45,34 @@ class VeyraPlayer(
     private val progress: ProgressStore,
     private val stats: WatchStats,
 ) {
-    val exo: ExoPlayer = ExoPlayer.Builder(context.applicationContext).build()
+    private val app = context.applicationContext
+    private val subs = SubtitleStore(app)
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    val exo: ExoPlayer = ExoPlayer.Builder(app).build().apply {
+        // Audio focus pauses us for calls and other apps; "noisy" means headphones were unplugged.
+        setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            true,
+        )
+        setHandleAudioBecomingNoisy(true)
+        setWakeMode(C.WAKE_MODE_NETWORK)
+    }
+
+    /** Lines of a subtitle file the user loaded; empty = none. Delay only applies to these. */
+    var externalSubtitles by mutableStateOf<List<TimedLine>>(emptyList())
+        private set
+    var subtitleDelayMs by mutableLongStateOf(0L)
+        private set
+    /** True while a streamed video is trying to get its connection back. */
+    var reconnecting by mutableStateOf(false)
+        private set
+    private var lastRetryAt = 0L
+    /** Built-in subtitles were switched off only because a file is showing. */
+    private var textOffForFile = false
 
     var current by mutableStateOf<VideoItem?>(null)
         private set
@@ -84,6 +122,15 @@ class VeyraPlayer(
 
     var autoResume: Boolean = true
 
+    /** The user turned the picture off and only listens. */
+    var audioOnly by mutableStateOf(false)
+        private set
+    /** The picture is off just because nobody can see it (app hidden or screen off). */
+    private var pictureHidden = false
+
+    var muted by mutableStateOf(false)
+        private set
+
     private var boostDb = 0
     private var enhancer: LoudnessEnhancer? = null
     private var lastTickAt = SystemClock.elapsedRealtime()
@@ -97,8 +144,10 @@ class VeyraPlayer(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY && exo.duration > 0) {
-                    durationMs = exo.duration
+                if (playbackState == Player.STATE_READY) {
+                    if (exo.duration > 0) durationMs = exo.duration
+                    error = null
+                    reconnecting = false
                 }
                 if (playbackState == Player.STATE_ENDED) saveProgress()
             }
@@ -118,11 +167,15 @@ class VeyraPlayer(
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val item = queue.firstOrNull { it.id.toString() == mediaItem?.mediaId } ?: return
+                if (current?.id != item.id) loadSubtitles(item)
                 current = item
                 durationMs = if (exo.duration > 0) exo.duration else item.durationMs
                 // A fresh playlist already starts at the right position; Next/Previous/auto-advance
                 // need to jump to the saved position themselves.
-                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && autoResume) {
+                // Repeating must start from the beginning, not from the saved position.
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+                    reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && autoResume
+                ) {
                     val resume = ResumeLogic.resumePosition(progress.position(item.id), item.durationMs)
                     if (resume > 0L) exo.seekTo(resume)
                 }
@@ -145,13 +198,22 @@ class VeyraPlayer(
             }
 
             override fun onPlayerError(e: PlaybackException) {
-                error = e.localizedMessage ?: "This video could not be played"
+                if (current?.uri?.scheme == "http") {
+                    reconnecting = true
+                    error = "Connection lost. Reconnecting..."
+                } else {
+                    error = e.localizedMessage ?: "This video could not be played"
+                }
             }
         })
     }
 
     private fun mediaItemOf(v: VideoItem): MediaItem =
-        MediaItem.Builder().setUri(v.uri).setMediaId(v.id.toString()).build()
+        MediaItem.Builder()
+            .setUri(v.uri)
+            .setMediaId(v.id.toString())
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(v.title).build())
+            .build()
 
     /** Start [item], with [list] as the queue so Next/Previous move through the folder. */
     fun play(item: VideoItem, list: List<VideoItem>) {
@@ -164,10 +226,12 @@ class VeyraPlayer(
         } else {
             0L
         }
+        reconnecting = false
         exo.setMediaItems(queue.map { mediaItemOf(it) }, index, start)
         exo.prepare()
         exo.playWhenReady = true
         current = queue[index]
+        loadSubtitles(queue[index])
         durationMs = item.durationMs
         positionMs = start
         loopA = null
@@ -215,6 +279,18 @@ class VeyraPlayer(
         saveProgress()
     }
 
+    /** Stop: back to the start and stay there. */
+    fun stop() {
+        exo.pause()
+        seekTo(0L)
+        saveProgress()
+    }
+
+    /** When off, playback stops at the end of each video instead of moving to the next. */
+    fun setAutoNext(on: Boolean) {
+        exo.pauseAtEndOfMediaItems = !on
+    }
+
     fun seekTo(ms: Long) {
         exo.seekTo(ms.coerceAtLeast(0L))
         positionMs = ms.coerceAtLeast(0L)
@@ -240,6 +316,42 @@ class VeyraPlayer(
 
     val hasNext: Boolean get() = exo.hasNextMediaItem()
     val hasPrevious: Boolean get() = exo.hasPreviousMediaItem()
+
+    // ---- picture and sound ----------------------------------------------------------------------
+
+    fun setAudioOnly(on: Boolean) {
+        audioOnly = on
+        applyPicture()
+    }
+
+    fun setPictureHidden(hidden: Boolean) {
+        if (pictureHidden == hidden) return
+        pictureHidden = hidden
+        applyPicture()
+    }
+
+    /** With the video track switched off the picture is not decoded at all, which saves battery. */
+    private fun applyPicture() {
+        exo.trackSelectionParameters = exo.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly || pictureHidden)
+            .build()
+    }
+
+    fun toggleMute() {
+        muted = !muted
+        exo.volume = if (muted) 0f else 1f
+    }
+
+    /** The name, date or tags of a video were edited: keep the queue and the screen in step. */
+    fun updateItem(item: VideoItem) {
+        val index = queue.indexOfFirst { it.id == item.id }
+        if (index >= 0) {
+            queue = queue.toMutableList().also { it[index] = item }
+            if (index < exo.mediaItemCount) exo.replaceMediaItem(index, mediaItemOf(item))
+        }
+        if (current?.id == item.id) current = item
+    }
 
     // ---- speed ------------------------------------------------------------------------------
 
@@ -344,6 +456,85 @@ class VeyraPlayer(
             .build()
     }
 
+    // ---- subtitle files and delay ------------------------------------------------------------
+
+    /** Loads a .srt or .vtt file for the current video and remembers it. */
+    fun loadSubtitleFile(uri: Uri, onResult: (Boolean) -> Unit) {
+        val item = current ?: return
+        io.launch {
+            val lines = readSubtitles(uri)
+            if (current?.id != item.id) return@launch
+            if (lines.isEmpty()) {
+                onResult(false)
+            } else {
+                subs.setUri(item.id, uri.toString())
+                showExternal(lines)
+                onResult(true)
+            }
+        }
+    }
+
+    fun removeSubtitleFile() {
+        val item = current ?: return
+        subs.setUri(item.id, "")
+        externalSubtitles = emptyList()
+        restoreBuiltInSubtitles()
+    }
+
+    fun setSubtitleDelay(ms: Long) {
+        subtitleDelayMs = ms.coerceIn(-60_000L, 60_000L)
+        current?.let { subs.setDelayMs(it.id, subtitleDelayMs) }
+    }
+
+    /** The loaded subtitle text for this moment, or null. */
+    fun subtitleAt(position: Long): String? {
+        val index = TimedText.indexAt(externalSubtitles, position - subtitleDelayMs)
+        return externalSubtitles.getOrNull(index)?.text
+    }
+
+    private fun loadSubtitles(item: VideoItem) {
+        externalSubtitles = emptyList()
+        restoreBuiltInSubtitles()
+        subtitleDelayMs = subs.delayMs(item.id)
+        val saved = subs.uri(item.id)
+        val uri = when {
+            saved == null -> item.subtitleUri // never chosen: use the file found next to it
+            saved.isEmpty() -> null // the user removed it
+            else -> Uri.parse(saved)
+        } ?: return
+        io.launch {
+            val lines = readSubtitles(uri)
+            if (current?.id == item.id && lines.isNotEmpty()) showExternal(lines)
+        }
+    }
+
+    private fun showExternal(lines: List<TimedLine>) {
+        externalSubtitles = lines
+        turnSubtitlesOff() // avoid two sets of subtitles on top of each other
+        textOffForFile = true
+    }
+
+    private fun restoreBuiltInSubtitles() {
+        if (!textOffForFile) return
+        textOffForFile = false
+        exo.trackSelectionParameters = exo.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+    }
+
+    private suspend fun readSubtitles(uri: Uri): List<TimedLine> = withContext(Dispatchers.IO) {
+        try {
+            app.contentResolver.openInputStream(uri)?.use { input ->
+                val bytes = input.readBytes()
+                if (bytes.size > 4_000_000) emptyList()
+                else TimedText.parseSubtitles(TimedText.decode(bytes))
+            } ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     // ---- housekeeping -----------------------------------------------------------------------
 
     fun tick() {
@@ -359,6 +550,10 @@ class VeyraPlayer(
             if (a != null && b != null && exo.currentPosition >= b) seekTo(a)
         }
         lastTickAt = now
+        if (reconnecting && now - lastRetryAt > 3_000L && exo.playbackState == Player.STATE_IDLE) {
+            lastRetryAt = now
+            exo.prepare() // keeps the position it had when the connection dropped
+        }
     }
 
     fun saveProgress() {

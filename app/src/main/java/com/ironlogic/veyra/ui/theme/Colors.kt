@@ -18,6 +18,8 @@ object VeyraColors {
     var settings: AppSettings? = null
 
     private val hue: Float get() = settings?.accentHue ?: 249f
+    /** The theme colour's hue, for colours derived from it. */
+    val hueNow: Float get() = hue
     private val vibrance: Float get() = settings?.accentVibrance ?: 0.6f
     private val spread: Float get() = settings?.accentSpread ?: 93f
 

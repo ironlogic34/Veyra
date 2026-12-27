@@ -1,6 +1,15 @@
 package com.ironlogic.veyra.ui.screens
 
+import com.ironlogic.veyra.ui.components.EdgeStrip
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +60,11 @@ import com.ironlogic.veyra.VeyraViewModel
 import com.ironlogic.veyra.data.SwipeAction
 import com.ironlogic.veyra.data.VideoItem
 import com.ironlogic.veyra.data.ViewType
+import com.ironlogic.veyra.data.rememberThumbnail
+import com.ironlogic.veyra.data.thumbKey
+import com.ironlogic.veyra.ui.components.IconTap
+import com.ironlogic.veyra.ui.components.SearchField
+import com.ironlogic.veyra.ui.components.SortButton
 import com.ironlogic.veyra.ui.components.GlassSurface
 import com.ironlogic.veyra.ui.components.VIcon
 import com.ironlogic.veyra.ui.components.VIconImage
@@ -69,8 +84,10 @@ import kotlin.math.roundToInt
 /** What the library UIs can ask the Activity to do. */
 class LibraryActions(
     val granted: Boolean,
+    val audioGranted: Boolean,
     val requestPermission: () -> Unit,
     val openFile: () -> Unit,
+    val addFolder: () -> Unit,
 )
 
 /**
@@ -87,7 +104,13 @@ fun VideoLibrary(
     header: (@Composable () -> Unit)? = null,
 ) {
     val viewType = vm.settings.viewType
-    val sorted = remember(list) { list.sortedByDescending { it.dateAddedSec } }
+    val query = vm.videoQuery.trim()
+    // A search looks through every video, not only the open folder.
+    val source = if (query.isEmpty()) list else vm.videos.filter { it.title.contains(query, ignoreCase = true) }
+    val shown = remember(source, vm.settings.videoSort, vm.settings.videoSortAscending) {
+        vm.sortedVideos(source)
+    }
+    val sorted = remember(source) { source.sortedByDescending { it.dateAddedSec } }
     val groups = remember(sorted) {
         val today = LocalDate.now()
         val zone = ZoneId.systemDefault()
@@ -104,12 +127,17 @@ fun VideoLibrary(
         if (header != null) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         }
-        when (viewType) {
-            ViewType.ListView -> items(list, key = { it.id }) { item ->
-                SwipeRow(vm, item) { LibraryCard(vm, item, onClick = { onPlay(item, list) }) }
+        if (query.isNotEmpty() && shown.isEmpty()) {
+            item(key = "nothing", span = { GridItemSpan(maxLineSpan) }) {
+                Text("No video matches \"$query\".", color = VeyraColors.TextMuted, fontSize = 13.sp)
             }
-            ViewType.Cards -> items(list, key = { it.id }) { item ->
-                GridCard(vm, item, onClick = { onPlay(item, list) })
+        }
+        when (viewType) {
+            ViewType.ListView -> items(shown, key = { it.id }) { item ->
+                SwipeRow(vm, item) { LibraryCard(vm, item, onClick = { onPlay(item, shown) }) }
+            }
+            ViewType.Cards -> items(shown, key = { it.id }) { item ->
+                GridCard(vm, item, onClick = { onPlay(item, shown) })
             }
             ViewType.ByDate -> groups.forEach { (label, videos) ->
                 item(key = "date_$label", span = { GridItemSpan(maxLineSpan) }) {
@@ -126,6 +154,26 @@ fun VideoLibrary(
                 }
             }
         }
+    }
+}
+
+/** Search box, sort menu and refresh. */
+@Composable
+fun LibraryToolbar(vm: VeyraViewModel, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        SearchField(vm.videoQuery, { vm.videoQuery = it }, "Search videos", Modifier.weight(1f))
+        SortButton(
+            key = vm.settings.videoSort,
+            ascending = vm.settings.videoSortAscending,
+            onPick = { key, ascending ->
+                vm.settings.videoSort = key
+                vm.settings.videoSortAscending = ascending
+            },
+        )
+        IconTap(VIcon.Refresh, {
+            vm.refreshLibraries()
+            vm.showMessage("Library refreshed")
+        })
     }
 }
 
@@ -225,6 +273,13 @@ private fun MoreMenu(vm: VeyraViewModel, item: VideoItem) {
                 },
             )
             DropdownMenuItem(
+                text = { Text("Save audio") },
+                onClick = {
+                    open = false
+                    vm.saveAudio(item)
+                },
+            )
+            DropdownMenuItem(
                 text = { Text("Details") },
                 onClick = {
                     open = false
@@ -256,7 +311,7 @@ private fun GridCard(vm: VeyraViewModel, item: VideoItem, onClick: () -> Unit) {
         borderColor = if (vm.player.current?.id == item.id) VeyraColors.Violet else VeyraColors.GlassBorder,
     ) {
         Column {
-            Thumbnail(Modifier.fillMaxWidth().aspectRatio(16f / 10f))
+            Thumbnail(item, Modifier.fillMaxWidth().aspectRatio(16f / 10f))
             ProgressLine(progress)
             Row(Modifier.padding(start = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -277,9 +332,10 @@ private fun GridCard(vm: VeyraViewModel, item: VideoItem, onClick: () -> Unit) {
     }
 }
 
-/** Placeholder art. Real thumbnails with caching are a planned next step. */
+/** A frame from the video; a gradient with a play mark until (or unless) one is available. */
 @Composable
-private fun Thumbnail(modifier: Modifier) {
+fun Thumbnail(item: VideoItem, modifier: Modifier) {
+    val image = rememberThumbnail(item.uri, item.thumbKey(), video = true)
     Box(
         modifier = modifier.background(
             Brush.linearGradient(
@@ -288,7 +344,11 @@ private fun Thumbnail(modifier: Modifier) {
         ),
         contentAlignment = Alignment.Center,
     ) {
-        VIconImage(VIcon.Play, Modifier.size(20.dp), Color.White)
+        if (image != null) {
+            Image(image, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        } else {
+            VIconImage(VIcon.Play, Modifier.size(20.dp), Color.White)
+        }
     }
 }
 
@@ -327,7 +387,7 @@ fun VideoCard(
                 modifier = Modifier.padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Thumbnail(Modifier.width(64.dp).height(44.dp).clip(RoundedCornerShape(10.dp)))
+                Thumbnail(item, Modifier.width(72.dp).height(46.dp).clip(RoundedCornerShape(10.dp)))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -362,24 +422,51 @@ fun ContinueStrip(
 ) {
     val list = vm.continueList
     if (list.isEmpty()) return
+    val collapsed = vm.settings.continueCollapsed
     Column(modifier) {
-        Text(
-            "Continue watching",
-            color = VeyraColors.TextSecondary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(bottom = 6.dp),
-        )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(list, key = { it.id }) { item ->
-                VideoCard(
-                    item = item,
-                    selected = vm.player.current?.id == item.id,
-                    progress = vm.progressOf(item),
-                    onClick = { onPlay(item, list) },
-                    modifier = Modifier.width(240.dp),
-                )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .veyraTouch(RoundedCornerShape(10.dp), onClick = { vm.settings.continueCollapsed = !collapsed })
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Continue watching  ·  ${list.size}",
+                color = VeyraColors.TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            VIconImage(
+                if (collapsed) VIcon.ChevronDown else VIcon.ChevronUp,
+                Modifier.size(18.dp),
+                VeyraColors.TextSecondary,
+            )
+        }
+        AnimatedVisibility(visible = !collapsed, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            EdgeStrip(Modifier.fillMaxWidth().padding(top = 6.dp)) { tuck ->
+                list.forEach { item ->
+                    VideoCard(
+                        item = item,
+                        selected = vm.player.current?.id == item.id,
+                        progress = vm.progressOf(item),
+                        onClick = { onPlay(item, list) },
+                        modifier = tuck.width(232.dp),
+                    )
+                }
             }
+        }
+        // A clear line between what you were watching and everything in the folder.
+        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).height(2.dp).background(VeyraColors.accentHorizontal(), RoundedCornerShape(1.dp)))
+            Text(
+                "  FILES  ",
+                color = VeyraColors.TextMuted,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Box(Modifier.weight(1f).height(2.dp).background(VeyraColors.accentHorizontal(), RoundedCornerShape(1.dp)))
         }
     }
 }
@@ -400,6 +487,7 @@ fun LibraryNotice(vm: VeyraViewModel, actions: LibraryActions, modifier: Modifie
                 if (!actions.granted) {
                     VeyraChip("Allow access", actions.requestPermission, selected = true)
                 }
+                VeyraChip("Add folder", actions.addFolder, icon = VIcon.Add)
                 VeyraChip("Open a file", actions.openFile, icon = VIcon.Folder)
             }
         }
@@ -410,42 +498,19 @@ fun LibraryNotice(vm: VeyraViewModel, actions: LibraryActions, modifier: Modifie
 @Composable
 fun DetailsDialog(vm: VeyraViewModel) {
     val item = vm.detailsItem ?: return
-    val added = remember(item.id) {
-        if (item.dateAddedSec <= 0L) {
-            "Unknown"
-        } else {
-            Instant.ofEpochSecond(item.dateAddedSec).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-        }
-    }
+    var editing by remember(item.id) { mutableStateOf(false) }
     Dialog(onDismissRequest = { vm.detailsItem = null }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(VeyraColors.BgRaised, RoundedCornerShape(24.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(item.title, color = VeyraColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            DetailLine("Folder", item.folder)
-            DetailLine("Length", Format.time(item.durationMs))
-            DetailLine("Size", Format.size(item.sizeBytes))
-            DetailLine("Added", added)
-            DetailLine("Watched", "${(vm.progressOf(item) * 100).roundToInt()}%")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                VeyraChip(
-                    label = if (vm.isWatched(item)) "Mark not watched" else "Mark watched",
-                    onClick = { vm.toggleWatched(item) },
-                )
-                VeyraChip("Close", { vm.detailsItem = null }, selected = true)
-            }
+            Text(item.title, color = VeyraColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            VideoDetails(vm, item, editing, { editing = it }, scrolls = false)
+            if (!editing) VeyraChip("Close", { vm.detailsItem = null })
         }
-    }
-}
-
-@Composable
-private fun DetailLine(label: String, value: String) {
-    Row {
-        Text(label, color = VeyraColors.TextMuted, fontSize = 13.sp, modifier = Modifier.width(80.dp))
-        Text(value, color = VeyraColors.TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
     }
 }

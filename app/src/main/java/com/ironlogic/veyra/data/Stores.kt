@@ -90,6 +90,13 @@ class AppSettings(context: Context) {
             { e, k, v -> e.putString(k, v.name) },
         )
 
+    private fun stringSetPref(key: String) =
+        Pref(
+            prefs, key, emptySet<String>(),
+            { p, k, d -> p.getStringSet(k, d)?.toSet() ?: d },
+            { e, k, v -> e.putStringSet(k, v.toSet()) },
+        )
+
     // ---- appearance ----
     /** Theme colour: hue in degrees (0..360). */
     var accentHue by floatPref("accent_hue", 249f)
@@ -97,13 +104,26 @@ class AppSettings(context: Context) {
     var accentVibrance by floatPref("accent_vibrance", 0.6f)
     /** Hue distance (degrees) between the two ends of the accent gradient. */
     var accentSpread by floatPref("accent_spread", 93f)
-    var backgroundStyle by enumPref("background_style", BackgroundStyle.Aurora, BackgroundStyle.entries)
+    var backgroundStyle by enumPref("background_style", BackgroundStyle.Liquid, BackgroundStyle.entries)
+    var liquidPalette by enumPref("liquid_palette", LiquidPalette.Accent, LiquidPalette.entries)
+    /** How fast the liquid moves: 0 = still, 1 = the slow default, 3 = lively. */
+    var liquidSpeed by floatPref("liquid_speed", 1f)
+    var glassEffect by enumPref("glass_effect", GlassEffect.Auto, GlassEffect.entries)
     /** 0 = very see-through glass, 1 = dense glass. */
     var glassIntensity by floatPref("glass_intensity", 0.5f)
     /** 0 = square corners, 50 = full pill / circle. */
     var buttonRadius by intPref("button_radius", 50)
     var ambientGlow by boolPref("ambient_glow", true)
     var profileName by stringPref("profile_name", "Veyra user")
+    var username by stringPref("profile_username", "")
+    /** Changes every time the picture changes, so screens reload it; 0 = no picture. */
+    var photoStamp by intPref("profile_photo", 0)
+
+    /**
+     * A random id that tells this install apart from every other one when pairing. It is made
+     * once and only shown on request.
+     */
+    val uid: String = prefs.getString("uid", null) ?: newUid().also { prefs.edit().putString("uid", it).apply() }
 
     // ---- motion ----
     var motionStyle by enumPref("motion_style", MotionStyle.Smooth, MotionStyle.entries)
@@ -116,6 +136,18 @@ class AppSettings(context: Context) {
     var viewType by enumPref("view_type", ViewType.ListView, ViewType.entries)
     var swipeRight by enumPref("swipe_right", SwipeAction.PlayNext, SwipeAction.entries)
     var swipeLeft by enumPref("swipe_left", SwipeAction.ToggleWatched, SwipeAction.entries)
+
+    var folderLayout by enumPref("folder_layout", FolderLayout.FoldersLeft, FolderLayout.entries)
+    var folderAnim by enumPref("folder_anim", FolderAnim.Fluid, FolderAnim.entries)
+    var foldersCollapsed by boolPref("folders_collapsed", false)
+    var filesCollapsed by boolPref("files_collapsed", false)
+    var continueCollapsed by boolPref("continue_collapsed", false)
+    var searchStyle by enumPref("search_style", SearchStyle.Bubble, SearchStyle.entries)
+    /** Keys of the buttons shown in the tablet's "Custom options" strip. */
+    var customButtons by stringPref("custom_buttons", "aspect,speed,subtitles,audio_only,sleep,auto_resume")
+    var nightFilter by boolPref("night_filter", false)
+    /** Stop decoding the picture while the app is hidden or the screen is off. */
+    var videoOffInBackground by boolPref("video_off_bg", true)
 
     // ---- playback ----
     var aspectMode by enumPref("aspect_mode", AspectMode.Fit, AspectMode.entries)
@@ -142,12 +174,84 @@ class AppSettings(context: Context) {
     /** 0.5 = slower, 2 = faster drag gestures. */
     var gestureSensitivity by floatPref("g_sensitivity", 1f)
 
+    var videoSort by enumPref("video_sort", SortKey.Added, SortKey.entries)
+    var videoSortAscending by boolPref("video_sort_asc", false)
+    var orientation by enumPref("orientation", PlayerOrientation.Auto, PlayerOrientation.entries)
+    var backgroundPlay by boolPref("background_play", true)
+    var pauseOnMic by boolPref("pause_on_mic", true)
+    var autoNext by boolPref("auto_next", true)
+
+    // ---- music ----
+    var musicSort by enumPref("music_sort", SortKey.Name, SortKey.entries)
+    var musicSortAscending by boolPref("music_sort_asc", true)
+    var musicAllAudio by boolPref("music_all_audio", false)
+    var musicShuffle by boolPref("music_shuffle", false)
+    /** 0 off, 1 whole queue, 2 one song. */
+    var musicRepeat by intPref("music_repeat", 0)
+    var musicSpeed by floatPref("music_speed", 1f)
+    var musicPitch by floatPref("music_pitch", 1f)
+    var skipSilence by boolPref("skip_silence", false)
+    /** Seconds of soft fade at the start and end of each song; 0 = off. */
+    var fadeSec by intPref("fade_sec", 0)
+    var eqEnabled by boolPref("eq_enabled", false)
+    /** Comma separated band levels in millibels. */
+    var eqBands by stringPref("eq_bands", "")
+    /** 0..1000, the system bass boost strength. */
+    var bassBoost by intPref("bass_boost", 0)
+    /** Colour the player from the song's cover art. */
+    var artColors by boolPref("art_colors", true)
+    var wavySeekBar by boolPref("wavy_seek", true)
+
+    // ---- folders added with the system picker ----
+    var extraFolders: Set<String> by stringSetPref("extra_folders")
+    /** Library folders that other devices may see while hosting. */
+    var sharedFolders: Set<String> by stringSetPref("shared_folders")
+    var deviceName by stringPref("device_name", android.os.Build.MODEL ?: "Veyra device")
+
     // ---- pinned folders ----
     var pinnedFolders: Set<String> by Pref(
         prefs, "pinned_folders", emptySet<String>(),
         { p, k, d -> p.getStringSet(k, d)?.toSet() ?: d },
         { e, k, v -> e.putStringSet(k, v.toSet()) },
     )
+}
+
+private fun newUid(): String =
+    ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+/** What you changed about a file inside Veyra: name, date, who may see it and tags. */
+class DetailsStore(context: Context) {
+    private val prefs = context.getSharedPreferences("veyra_details", Context.MODE_PRIVATE)
+
+    fun apply(item: VideoItem): VideoItem {
+        val date = prefs.getLong("date_${item.id}", 0L)
+        return item.copy(
+            title = prefs.getString("title_${item.id}", null) ?: item.title,
+            dateAddedSec = if (date > 0L) date else item.dateAddedSec,
+            tags = prefs.getString("tags_${item.id}", "").orEmpty().split(',').filter { it.isNotBlank() },
+            shareable = !prefs.getBoolean("private_${item.id}", false),
+        )
+    }
+
+    /** [title] null removes the override; [dateSec] null keeps whatever date is set already. */
+    fun save(id: Long, title: String?, dateSec: Long?, tags: List<String>, shareable: Boolean) {
+        val edit = prefs.edit()
+        if (title == null) edit.remove("title_$id") else edit.putString("title_$id", title)
+        if (dateSec != null) edit.putLong("date_$id", dateSec)
+        edit.putString("tags_$id", tags.joinToString(","))
+        edit.putBoolean("private_$id", !shareable)
+        edit.apply()
+    }
+}
+
+/** The subtitle file and delay chosen for each video. */
+class SubtitleStore(context: Context) {
+    private val prefs = context.getSharedPreferences("veyra_subs", Context.MODE_PRIVATE)
+
+    fun uri(id: Long): String? = prefs.getString("uri_$id", null)
+    fun delayMs(id: Long): Long = prefs.getLong("delay_$id", 0L)
+    fun setUri(id: Long, uri: String?) = prefs.edit().putString("uri_$id", uri).apply()
+    fun setDelayMs(id: Long, ms: Long) = prefs.edit().putLong("delay_$id", ms).apply()
 }
 
 /** Minutes watched per day, shown in the tablet graph. Writes are batched via [flush]. */

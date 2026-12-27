@@ -16,6 +16,12 @@ data class VideoItem(
     val durationMs: Long,
     val sizeBytes: Long,
     val dateAddedSec: Long,
+    /** A subtitle file found next to the video (only in folders you added yourself). */
+    val subtitleUri: Uri? = null,
+    /** Your own labels for the file, edited in the details panel. */
+    val tags: List<String> = emptyList(),
+    /** False = never offered to other devices, even from a shared folder. */
+    val shareable: Boolean = true,
 )
 
 data class DayWatch(val date: LocalDate, val watchedMs: Long)
@@ -29,6 +35,21 @@ enum class ViewType(val label: String) {
     ByDate("By date"),
 }
 
+/** How lists of videos and songs are ordered. */
+enum class SortKey(val label: String) {
+    Added("Date"),
+    Name("Name"),
+    Length("Length"),
+    Size("Size"),
+}
+
+/** Which way the phone's full-screen player turns. */
+enum class PlayerOrientation(val label: String) {
+    Auto("Match video"),
+    Landscape("Landscape"),
+    Portrait("Portrait"),
+}
+
 /** What a swipe on a video row does. Chosen separately for swipe-right and swipe-left in Settings. */
 enum class SwipeAction(val label: String) {
     None("None"),
@@ -39,6 +60,7 @@ enum class SwipeAction(val label: String) {
 
 /** Look of the screen background behind everything. */
 enum class BackgroundStyle(val label: String) {
+    Liquid("Liquid"),
     Aurora("Aurora"),
     Plain("Plain"),
     Amoled("AMOLED black"),
@@ -82,3 +104,73 @@ data class TrackOption(
     val label: String,
     val selected: Boolean,
 )
+
+/** Which side the tablet shows folders and which side it shows their files. */
+enum class FolderLayout(val label: String) {
+    FoldersLeft("Folders left, files right"),
+    FilesLeft("Files left, folders right"),
+}
+
+/** How a folder's contents arrive when you open it. */
+enum class FolderAnim(val label: String) {
+    Fluid("Fluid expand"),
+    Slide("Slide in"),
+    Bracket("Bracket open"),
+}
+
+/** How the live search window opens. */
+enum class SearchStyle(val label: String) {
+    Bubble("Bubble morph"),
+    Sheet("Bottom sheet"),
+}
+
+/** The glass look of the main panels over the liquid background. */
+enum class GlassEffect(val label: String) {
+    Auto("Auto"),
+    Full("Full"),
+    Light("Light"),
+    Off("Off"),
+}
+
+/** Colours of the liquid background. [Accent] follows the theme colour. */
+enum class LiquidPalette(val label: String, val colors: List<Long>) {
+    Accent("Theme colour", emptyList()),
+    Ocean("Ocean", listOf(0xFF1166FF, 0xFF00C2A8, 0xFF5B3BFF)),
+    Lava("Lava", listOf(0xFFFF3D2E, 0xFFFF9A1F, 0xFF9B1D64)),
+    Forest("Forest", listOf(0xFF1FAF5B, 0xFF9BD63B, 0xFF0E6E78)),
+    Candy("Candy", listOf(0xFFFF4FA3, 0xFF8A5CFF, 0xFF35D0FF)),
+    Ink("Ink", listOf(0xFF5C6480, 0xFF2D3350, 0xFF8890A8)),
+}
+
+/** A button you can put in the "Custom options" strip. */
+enum class CustomButton(val key: String, val label: String) {
+    Aspect("aspect", "Aspect"),
+    Speed("speed", "Speed"),
+    Subtitles("subtitles", "Subtitles"),
+    AudioTrack("audio_track", "Audio track"),
+    Repeat("repeat", "Repeat"),
+    Lock("lock", "Lock"),
+    Sleep("sleep", "Sleep timer"),
+    Pip("pip", "Picture in picture"),
+    Background("background", "Background play"),
+    AbLoop("ab_loop", "A-B loop"),
+    Screenshot("screenshot", "Screenshot"),
+    Boost("boost", "Volume boost"),
+    Night("night", "Night filter"),
+    Mute("mute", "Mute"),
+    AudioOnly("audio_only", "Audio only"),
+    SaveAudio("save_audio", "Save audio"),
+    AutoResume("auto_resume", "Auto-resume");
+
+    companion object {
+        /** The chosen buttons, in the order they were added. */
+        fun parse(stored: String): List<CustomButton> =
+            stored.split(',').mapNotNull { key -> entries.firstOrNull { it.key == key } }.distinct()
+
+        fun toggle(stored: String, button: CustomButton): String {
+            val now = parse(stored)
+            val next = if (button in now) now - button else now + button
+            return next.joinToString(",") { it.key }
+        }
+    }
+}

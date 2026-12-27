@@ -1,15 +1,18 @@
 package com.ironlogic.veyra.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,14 +22,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -47,20 +50,29 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ironlogic.veyra.VeyraViewModel
-import com.ironlogic.veyra.player.AspectMode
+import com.ironlogic.veyra.data.CustomButton
+import com.ironlogic.veyra.data.FolderLayout
+import com.ironlogic.veyra.ui.components.EdgeStrip
 import com.ironlogic.veyra.ui.components.GlassSurface
+import com.ironlogic.veyra.ui.components.IconTap
 import com.ironlogic.veyra.ui.components.NeuButton
+import com.ironlogic.veyra.ui.components.SortButton
 import com.ironlogic.veyra.ui.components.VIcon
 import com.ironlogic.veyra.ui.components.VIconImage
 import com.ironlogic.veyra.ui.components.VeyraBrand
 import com.ironlogic.veyra.ui.components.VeyraChip
 import com.ironlogic.veyra.ui.components.WatchTimeChart
+import com.ironlogic.veyra.ui.components.folderTransform
 import com.ironlogic.veyra.ui.components.veyraTouch
 import com.ironlogic.veyra.ui.nav.Destination
 import com.ironlogic.veyra.ui.nav.SideRail
@@ -68,14 +80,21 @@ import com.ironlogic.veyra.ui.theme.VeyraColors
 import com.ironlogic.veyra.util.FolderPath
 import com.ironlogic.veyra.util.Format
 
+private val StripWidth = 34.dp
+private val FoldersWidth = 200.dp
+private val FilesWidth = 300.dp
+
 /**
  * Landscape tablet layout, following the hand-drawn sketch:
  *
  *   accent bar
- *   rail | Folder | Sub Folder + graph (comments open over both) | player
- *   profile pill                                                 | description + edit
- *                                                                | comments / stream
- *                                                                | colour inversion / custom options / brand
+ *   rail | panel 1 | panel 2 + graph (comments open over both) | player
+ *   profile pill                                               | title + details + edit
+ *                                                              | comments / stream
+ *                                                              | colour inversion / custom options / brand
+ *
+ * Panel 1 and 2 are the folders and their files (which is which is a setting). Each folds into a
+ * thin handle so the player gets wider.
  */
 @Composable
 fun TabletScreen(
@@ -86,8 +105,21 @@ fun TabletScreen(
 ) {
     var railExpanded by remember { mutableStateOf(false) }
     val isVideo = vm.destination == Destination.Video
+    val settings = vm.settings
+    val foldersFirst = settings.folderLayout == FolderLayout.FoldersLeft
+    val firstCollapsed = if (foldersFirst) settings.foldersCollapsed else settings.filesCollapsed
+    val firstWidth by animateDpAsState(
+        when {
+            firstCollapsed -> StripWidth
+            foldersFirst -> FoldersWidth
+            else -> FilesWidth
+        },
+        label = "firstPanel",
+    )
     val railWidth by animateDpAsState(if (railExpanded) 176.dp else 68.dp, label = "tabletRail")
-    val leftWidth = if (isVideo) railWidth + 10.dp + 200.dp else railWidth
+    val leftWidth = if (isVideo) railWidth + 10.dp + firstWidth else railWidth
+    // The tablet has its own live search, so no filter is left over from the phone layout.
+    LaunchedEffect(Unit) { vm.videoQuery = "" }
 
     Column(
         modifier = modifier
@@ -125,193 +157,319 @@ fun TabletScreen(
                         onSelect = { vm.destination = it },
                         expanded = railExpanded,
                         onToggleExpand = { railExpanded = !railExpanded },
-                        modifier = Modifier.fillMaxHeight(if (isVideo) 0.6f else 1f),
+                        onSearch = { vm.searchOpen = true },
+                        onSearchPlaced = { vm.searchAnchor = it },
+                        modifier = Modifier.fillMaxHeight(if (isVideo) 0.68f else 1f),
                     )
                     if (isVideo) {
-                        FolderColumn(vm, Modifier.weight(1f).fillMaxHeight())
+                        LibraryPanel(vm, actions, foldersFirst, firstCollapsed, Modifier.weight(1f).fillMaxHeight())
                     }
                 }
-                if (isVideo) ProfilePill(vm, Modifier.fillMaxWidth())
+                if (isVideo) ProfilePill(vm, compact = firstCollapsed, Modifier.fillMaxWidth())
             }
 
             when (vm.destination) {
-                Destination.Video -> TabletVideoContent(vm, actions, onToggleFullscreen, Modifier.weight(1f))
-                Destination.Music -> ComingSoonScreen("Music", Modifier.weight(1f))
+                Destination.Video -> TabletVideoContent(vm, actions, foldersFirst, onToggleFullscreen, Modifier.weight(1f))
+                Destination.Music -> Column(Modifier.weight(1f)) {
+                    MusicScreen(vm, actions, 16.dp, Modifier.weight(1f))
+                    MiniPlayer(vm)
+                }
+                Destination.Stream -> StreamScreen(vm, 16.dp, Modifier.weight(1f))
                 Destination.Settings -> SettingsScreen(vm, 16.dp, Modifier.weight(1f), twoColumns = true)
             }
         }
     }
 }
 
+/** Either the folders or the files, depending on which side they belong to. */
 @Composable
-private fun TabletVideoContent(
+private fun LibraryPanel(
     vm: VeyraViewModel,
     actions: LibraryActions,
-    onToggleFullscreen: () -> Unit,
+    folders: Boolean,
+    collapsed: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var showComments by remember { mutableStateOf(false) }
-
-    Row(modifier.fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Sub Folder + graph, with the comments panel opening over both.
-        Box(
-            Modifier
-                .width(300.dp)
-                .fillMaxHeight(),
-        ) {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SubFolderPanel(vm, actions, Modifier.weight(570f).fillMaxWidth())
-                GraphPanel(vm, Modifier.weight(365f).fillMaxWidth())
+    val settings = vm.settings
+    CollapsiblePanel(
+        name = if (folders) "Folders" else "Files",
+        collapsed = collapsed,
+        onToggle = {
+            if (folders) {
+                settings.foldersCollapsed = !settings.foldersCollapsed
+            } else {
+                settings.filesCollapsed = !settings.filesCollapsed
             }
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showComments,
-                enter = fadeIn() + slideInVertically { it / 8 },
-                exit = fadeOut() + slideOutVertically { it / 8 },
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                CommentsPanel(
-                    vm,
-                    onClose = { showComments = false },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        // Player column.
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .ambientGlow(vm.settings.ambientGlow),
-            ) {
-                VideoPlayerBox(
-                    vm = vm,
-                    fullscreen = false,
-                    onToggleFullscreen = onToggleFullscreen,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(22.dp)),
-                )
-            }
-            DescriptionBar(vm)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                CommentsPill(vm, showComments, { showComments = !showComments }, Modifier.weight(1f))
-                StreamPill(Modifier.weight(1f))
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(64.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                InversionPill(vm, Modifier.fillMaxHeight().width(200.dp))
-                CustomOptions(vm, Modifier.weight(1f).fillMaxHeight())
-                VeyraBrand()
-            }
-        }
+        },
+        width = if (folders) FoldersWidth else FilesWidth,
+        modifier = modifier,
+    ) {
+        if (folders) FolderList(vm) else FileList(vm, actions)
     }
 }
 
-// ---- left side ------------------------------------------------------------------------------
-
+/**
+ * A glass panel with a small handle on top. Folded, it is a thin bar; the contents keep their full
+ * width while it moves, so nothing gets squeezed on the way.
+ */
 @Composable
-private fun FolderColumn(vm: VeyraViewModel, modifier: Modifier = Modifier) {
-    val pinned = vm.settings.pinnedFolders
-    val tops = remember(vm.videos, pinned) {
-        vm.videos
-            .groupBy { FolderPath.top(it.folder) }
-            .map { it.key to it.value.size }
-            .sortedWith(compareBy({ it.first !in pinned }, { it.first.lowercase() }))
-    }
-    LaunchedEffect(tops) {
-        if (vm.selectedTop == null || tops.none { it.first == vm.selectedTop }) {
-            vm.selectedTop = tops.firstOrNull()?.first
-            vm.selectedSub = null
-        }
-    }
-    GlassSurface(modifier, RoundedCornerShape(22.dp)) {
-        Column(Modifier.padding(12.dp)) {
-            Text("Folders", color = VeyraColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(tops, key = { it.first }) { (name, count) ->
-                    val selected = vm.selectedTop == name
-                    val shape = RoundedCornerShape(14.dp)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .veyraTouch(shape, onClick = {
-                                vm.selectedTop = name
-                                vm.selectedSub = null
-                            })
-                            .background(
-                                if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent,
-                                shape,
-                            )
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        VIconImage(
-                            VIcon.Folder,
-                            Modifier.size(18.dp),
-                            if (selected) VeyraColors.Violet else VeyraColors.TextSecondary,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            name,
-                            color = VeyraColors.TextPrimary,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text("$count", color = VeyraColors.TextMuted, fontSize = 12.sp)
-                        Box(
-                            Modifier
-                                .size(28.dp)
-                                .veyraTouch(CircleShape, onClick = { vm.togglePin(name) }),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            VIconImage(
-                                VIcon.Pin,
-                                Modifier.size(14.dp),
-                                if (name in pinned) VeyraColors.Pink else VeyraColors.TextMuted.copy(alpha = 0.5f),
-                            )
-                        }
-                    }
-                }
+private fun CollapsiblePanel(
+    name: String,
+    collapsed: Boolean,
+    onToggle: () -> Unit,
+    width: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(22.dp)
+    GlassSurface(modifier, shape, lens = true) {
+        if (collapsed) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .veyraTouch(shape, onClick = onToggle)
+                    .padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PanelHandle()
+                Text(
+                    name.toList().joinToString("\n"),
+                    color = VeyraColors.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
             }
-        }
-    }
-}
-
-@Composable
-private fun ProfilePill(vm: VeyraViewModel, modifier: Modifier = Modifier) {
-    var open by remember { mutableStateOf(false) }
-    val weekMs = vm.week.sumOf { it.watchedMs }
-    GlassSurface(modifier, RoundedCornerShape(30.dp), borderColor = VeyraColors.Blue.copy(alpha = 0.7f)) {
-        Column(Modifier.animateContentSize().padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        } else {
+            Column(
+                Modifier
+                    .fillMaxHeight()
+                    .wrapContentWidth(Alignment.Start, unbounded = true)
+                    .width(width),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Box(
                     Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(VeyraColors.accentDiagonal()),
+                        .width(72.dp)
+                        .height(22.dp)
+                        .veyraTouch(RoundedCornerShape(11.dp), onClick = onToggle),
                     contentAlignment = Alignment.Center,
                 ) {
-                    VIconImage(VIcon.Person, Modifier.size(22.dp), VeyraColors.OnAccent)
+                    PanelHandle()
                 }
+                Box(Modifier.weight(1f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelHandle() {
+    Box(
+        Modifier
+            .width(26.dp)
+            .height(5.dp)
+            .background(Color.White.copy(alpha = 0.45f), RoundedCornerShape(3.dp)),
+    )
+}
+
+// ---- folders ----------------------------------------------------------------------------------
+
+/**
+ * The folders one level at a time: opening a folder that has folders inside moves a level down,
+ * with a back row to come up again.
+ */
+@Composable
+private fun FolderList(vm: VeyraViewModel) {
+    val folders = remember(vm.videos) { vm.videos.map { it.folder } }
+    val path = vm.folderPath
+    LaunchedEffect(folders) {
+        // The open folder may be gone after a refresh.
+        if (folders.isNotEmpty() && folders.none { FolderPath.isUnder(it, vm.folderPath) }) vm.openFolder("")
+    }
+    // A folder without folders inside stays highlighted among its neighbours.
+    val level = if (path.isEmpty() || FolderPath.children(folders, path).isNotEmpty()) path else FolderPath.parent(path)
+    val anim = vm.settings.folderAnim
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (level.isEmpty()) {
+            Text("Folders", color = VeyraColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .veyraTouch(RoundedCornerShape(12.dp), onClick = { vm.openFolder(FolderPath.parent(level)) })
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VIconImage(VIcon.Back, Modifier.size(18.dp), VeyraColors.Violet)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    level.substringAfterLast('/'),
+                    color = VeyraColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        AnimatedContent(
+            targetState = level,
+            transitionSpec = { folderTransform(anim, vm.folderDirection) },
+            label = "folderLevel",
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { shown ->
+            val pinned = vm.settings.pinnedFolders
+            val children = remember(folders, shown, pinned) {
+                FolderPath.children(folders, shown)
+                    .sortedWith(compareBy({ it.first !in pinned }, { it.first.lowercase() }))
+            }
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                item(key = "/all") {
+                    FolderRow(
+                        name = if (shown.isEmpty()) "All videos" else "Everything here",
+                        count = folders.count { FolderPath.isUnder(it, shown) },
+                        selected = vm.folderPath == shown,
+                        icon = VIcon.VideoLib,
+                        onClick = { vm.openFolder(shown) },
+                    )
+                }
+                items(children, key = { it.first }) { (child, count) ->
+                    FolderRow(
+                        name = child.substringAfterLast('/'),
+                        count = count,
+                        selected = vm.folderPath == child,
+                        icon = VIcon.Folder,
+                        onClick = { vm.openFolder(child) },
+                        pinned = child in pinned,
+                        onPin = { vm.togglePin(child) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderRow(
+    name: String,
+    count: Int,
+    selected: Boolean,
+    icon: VIcon,
+    onClick: () -> Unit,
+    pinned: Boolean = false,
+    onPin: (() -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .veyraTouch(shape, onClick = onClick)
+            .background(if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent, shape)
+            .padding(horizontal = 10.dp, vertical = if (onPin == null) 12.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VIconImage(icon, Modifier.size(18.dp), if (selected) VeyraColors.Violet else VeyraColors.TextSecondary)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            name,
+            color = VeyraColors.TextPrimary,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text("$count", color = VeyraColors.TextMuted, fontSize = 12.sp)
+        if (onPin != null) {
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .veyraTouch(CircleShape, onClick = onPin),
+                contentAlignment = Alignment.Center,
+            ) {
+                VIconImage(
+                    VIcon.Pin,
+                    Modifier.size(14.dp),
+                    if (pinned) VeyraColors.Pink else VeyraColors.TextMuted.copy(alpha = 0.5f),
+                )
+            }
+        }
+    }
+}
+
+// ---- files ------------------------------------------------------------------------------------
+
+@Composable
+private fun FileList(vm: VeyraViewModel, actions: LibraryActions) {
+    val path = vm.folderPath
+    val anim = vm.settings.folderAnim
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (path.isEmpty()) "All videos" else path.substringAfterLast('/'),
+                color = VeyraColors.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            SortButton(
+                key = vm.settings.videoSort,
+                ascending = vm.settings.videoSortAscending,
+                onPick = { key, ascending ->
+                    vm.settings.videoSort = key
+                    vm.settings.videoSortAscending = ascending
+                },
+            )
+            IconTap(VIcon.Refresh, {
+                vm.refreshLibraries()
+                vm.showMessage("Library refreshed")
+            })
+        }
+        LibraryNotice(vm, actions)
+        ViewSwitcher(vm)
+        AnimatedContent(
+            targetState = path,
+            transitionSpec = { folderTransform(anim, vm.folderDirection) },
+            label = "folderFiles",
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { shown ->
+            val list = remember(vm.videos, shown) { vm.filesIn(shown) }
+            VideoLibrary(
+                vm = vm,
+                list = list,
+                onPlay = { item, queue -> vm.playVideo(item, queue) },
+                modifier = Modifier.fillMaxSize(),
+                header = { ContinueStrip(vm, onPlay = { item, queue -> vm.playVideo(item, queue) }) },
+            )
+        }
+    }
+}
+
+// ---- profile ----------------------------------------------------------------------------------
+
+@Composable
+private fun ProfilePill(vm: VeyraViewModel, compact: Boolean, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(30.dp)
+    val weekMs = vm.week.sumOf { it.watchedMs }
+    val username = vm.settings.username
+    GlassSurface(modifier.veyraTouch(shape, onClick = { open = true }), shape, borderColor = VeyraColors.Blue.copy(alpha = 0.7f), lens = true) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProfileAvatar(vm, 42.dp)
+            if (!compact) {
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        vm.profileName,
+                        if (username.isEmpty()) vm.profileName else "${vm.profileName}  @$username",
                         color = VeyraColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
@@ -326,80 +484,124 @@ private fun ProfilePill(vm: VeyraViewModel, modifier: Modifier = Modifier) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                NeuButton(
-                    icon = if (open) VIcon.ChevronDown else VIcon.ChevronUp,
-                    size = 36.dp,
-                    onClick = { open = !open },
-                )
-            }
-            if (open) {
-                Spacer(Modifier.height(10.dp))
-                Text("Display name", color = VeyraColors.TextMuted, fontSize = 11.sp)
-                BasicTextField(
-                    value = vm.profileName,
-                    onValueChange = { vm.updateProfileName(it.take(24)) },
-                    singleLine = true,
-                    textStyle = TextStyle(color = VeyraColors.TextPrimary, fontSize = 14.sp),
-                    cursorBrush = SolidColor(VeyraColors.Violet),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp)
-                        .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
-                        .padding(10.dp),
-                )
             }
         }
     }
+    if (open) ProfileEditor(vm) { open = false }
 }
 
-// ---- middle column --------------------------------------------------------------------------
+// ---- middle column and player -------------------------------------------------------------------
 
 @Composable
-private fun SubFolderPanel(vm: VeyraViewModel, actions: LibraryActions, modifier: Modifier = Modifier) {
-    val subs = remember(vm.videos, vm.selectedTop) {
-        vm.videos
-            .filter { FolderPath.top(it.folder) == vm.selectedTop }
-            .map { FolderPath.sub(it.folder) }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .sorted()
-    }
-    val list = vm.tabletVideos()
+private fun TabletVideoContent(
+    vm: VeyraViewModel,
+    actions: LibraryActions,
+    foldersFirst: Boolean,
+    onToggleFullscreen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showComments by remember { mutableStateOf(false) }
+    var detailsOpen by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    val settings = vm.settings
+    // The second panel is whatever the first one is not.
+    val secondIsFolders = !foldersFirst
+    val collapsed = if (secondIsFolders) settings.foldersCollapsed else settings.filesCollapsed
+    val width by animateDpAsState(
+        when {
+            showComments -> FilesWidth
+            collapsed -> StripWidth
+            secondIsFolders -> FoldersWidth
+            else -> FilesWidth
+        },
+        label = "secondPanel",
+    )
+    // Another video: leave the editor, the fields belong to the old one.
+    LaunchedEffect(vm.player.current?.id) { editing = false }
 
-    GlassSurface(modifier, RoundedCornerShape(22.dp)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                "Sub folders",
-                color = VeyraColors.TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
+    Row(modifier.fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            Modifier
+                .width(width)
+                .fillMaxHeight(),
+        ) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LibraryPanel(vm, actions, secondIsFolders, collapsed, Modifier.weight(570f).fillMaxWidth())
+                if (!collapsed) GraphPanel(vm, Modifier.weight(365f).fillMaxWidth())
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showComments,
+                enter = fadeIn() + slideInVertically { it / 8 },
+                exit = fadeOut() + slideOutVertically { it / 8 },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                CommentsPanel(vm, onClose = { showComments = false }, modifier = Modifier.fillMaxSize())
+            }
+        }
+
+        // Player column.
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .ambientGlow(settings.ambientGlow),
+            ) {
+                VideoPlayerBox(
+                    vm = vm,
+                    fullscreen = false,
+                    onToggleFullscreen = onToggleFullscreen,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(22.dp)),
+                )
+            }
+            DetailsSection(
+                vm = vm,
+                open = detailsOpen,
+                editing = editing,
+                onOpen = {
+                    detailsOpen = it
+                    if (!it) editing = false
+                },
+                onEditing = { editing = it },
             )
-            LibraryNotice(vm, actions)
-            if (subs.isNotEmpty()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item {
-                        VeyraChip("All", { vm.selectedSub = null }, selected = vm.selectedSub == null)
+            // With the details open everything below the title gives them its room.
+            AnimatedVisibility(
+                visible = !detailsOpen,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CommentsPill(vm, showComments, { showComments = !showComments }, Modifier.weight(1f))
+                        StreamPill(vm, Modifier.weight(1f))
                     }
-                    items(subs, key = { it }) { sub ->
-                        VeyraChip(sub, { vm.selectedSub = sub }, selected = vm.selectedSub == sub)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(64.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        InversionPill(vm, Modifier.fillMaxHeight().width(190.dp))
+                        CustomOptions(vm, Modifier.weight(1f).fillMaxHeight())
+                        VeyraBrand()
                     }
                 }
             }
-            ViewSwitcher(vm)
-            VideoLibrary(
-                vm = vm,
-                list = list,
-                onPlay = { item, queue -> vm.playVideo(item, queue) },
-                modifier = Modifier.weight(1f),
-                header = { ContinueStrip(vm, onPlay = { item, queue -> vm.playVideo(item, queue) }) },
-            )
         }
     }
 }
 
 @Composable
 private fun GraphPanel(vm: VeyraViewModel, modifier: Modifier = Modifier) {
-    GlassSurface(modifier, RoundedCornerShape(22.dp)) {
+    GlassSurface(modifier, RoundedCornerShape(22.dp), lens = true) {
         Column(Modifier.padding(14.dp)) {
             Text("Watch time", color = VeyraColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             Text(
@@ -420,7 +622,12 @@ private fun CommentsPanel(vm: VeyraViewModel, onClose: () -> Unit, modifier: Mod
 
     GlassSurface(modifier, RoundedCornerShape(22.dp), borderColor = VeyraColors.Pink.copy(alpha = 0.7f)) {
         // Opaque-ish backing so the panels underneath do not show through the list.
-        Box(Modifier.fillMaxSize().background(VeyraColors.Bg.copy(alpha = 0.85f)))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(VeyraColors.Bg.copy(alpha = 0.92f))
+                .pointerInput(Unit) { detectTapGestures { } },
+        )
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -493,38 +700,46 @@ private fun CommentsPanel(vm: VeyraViewModel, onClose: () -> Unit, modifier: Mod
     }
 }
 
-// ---- right column ---------------------------------------------------------------------------
-
+/** The title bar under the player. Tap it (or the arrow) for the details; the pencil edits them. */
 @Composable
-private fun DescriptionBar(vm: VeyraViewModel) {
-    var expanded by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
+private fun DetailsSection(
+    vm: VeyraViewModel,
+    open: Boolean,
+    editing: Boolean,
+    onOpen: (Boolean) -> Unit,
+    onEditing: (Boolean) -> Unit,
+) {
     val current = vm.player.current
+    val tallest = (LocalConfiguration.current.screenHeightDp * 0.4f).dp
 
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        GlassSurface(Modifier.weight(1f), RoundedCornerShape(30.dp)) {
+        GlassSurface(Modifier.weight(1f), RoundedCornerShape(30.dp), lens = true) {
             Column(
                 Modifier
                     .animateContentSize()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.veyraTouch(RoundedCornerShape(16.dp), enabled = current != null, onClick = { onOpen(!open) }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             current?.title ?: "Nothing playing",
                             color = VeyraColors.TextPrimary,
-                            fontSize = 17.sp,
+                            fontSize = if (open) 20.sp else 17.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
+                            maxLines = if (open) 3 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (!expanded && !editing) {
+                        if (!open) {
                             Text(
-                                text = vm.description.ifBlank { "Tap the pencil to add a description" },
+                                text = vm.description.ifBlank { "Tap for details" },
                                 color = VeyraColors.TextMuted,
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -533,43 +748,13 @@ private fun DescriptionBar(vm: VeyraViewModel) {
                         }
                     }
                     NeuButton(
-                        icon = if (expanded) VIcon.ChevronUp else VIcon.ChevronDown,
+                        icon = if (open) VIcon.ChevronUp else VIcon.ChevronDown,
                         size = 36.dp,
-                        onClick = { expanded = !expanded },
+                        onClick = { onOpen(!open) },
                     )
                 }
-                if (expanded || editing) {
-                    Spacer(Modifier.height(8.dp))
-                    if (current != null) {
-                        Text(
-                            buildList {
-                                add(current.folder)
-                                if (vm.player.durationMs > 0) add(Format.time(vm.player.durationMs))
-                                if (current.sizeBytes > 0) add(Format.size(current.sizeBytes))
-                            }.joinToString(" · "),
-                            color = VeyraColors.TextSecondary,
-                            fontSize = 12.sp,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    if (editing) {
-                        BasicTextField(
-                            value = vm.description,
-                            onValueChange = vm::updateDescription,
-                            textStyle = TextStyle(color = VeyraColors.TextPrimary, fontSize = 14.sp),
-                            cursorBrush = SolidColor(VeyraColors.Violet),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
-                                .padding(12.dp),
-                        )
-                    } else {
-                        Text(
-                            vm.description.ifBlank { "No description yet." },
-                            color = VeyraColors.TextPrimary,
-                            fontSize = 14.sp,
-                        )
-                    }
+                if (open && current != null) {
+                    VideoDetails(vm, current, editing, onEditing, Modifier.fillMaxWidth().heightIn(max = tallest))
                 }
             }
         }
@@ -579,8 +764,8 @@ private fun DescriptionBar(vm: VeyraViewModel) {
             accent = editing,
             enabled = current != null,
             onClick = {
-                editing = !editing
-                if (editing) expanded = true
+                if (!editing) onOpen(true)
+                onEditing(!editing)
             },
         )
     }
@@ -626,8 +811,8 @@ private fun CommentsPill(vm: VeyraViewModel, open: Boolean, onClick: () -> Unit,
 }
 
 @Composable
-private fun StreamPill(modifier: Modifier) {
-    OutlinePill(modifier.fillMaxHeight(), VeyraColors.TextMuted, enabled = false, onClick = {}) {
+private fun StreamPill(vm: VeyraViewModel, modifier: Modifier) {
+    OutlinePill(modifier.fillMaxHeight(), VeyraColors.TextMuted, enabled = true, onClick = { vm.castPickerOpen = true }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             VIconImage(VIcon.Stream, Modifier.size(22.dp), VeyraColors.TextSecondary)
             Spacer(Modifier.width(10.dp))
@@ -638,7 +823,6 @@ private fun StreamPill(modifier: Modifier) {
                 fontSize = 14.sp,
                 modifier = Modifier.weight(1f),
             )
-            Text("V2", color = VeyraColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -665,28 +849,25 @@ private fun InversionPill(vm: VeyraViewModel, modifier: Modifier) {
     }
 }
 
+/** The buttons you chose, in a slime strip: the ones that do not fit squash into its ends. */
 @Composable
 private fun CustomOptions(vm: VeyraViewModel, modifier: Modifier) {
-    GlassSurface(modifier, RoundedCornerShape(50), borderColor = VeyraColors.Violet.copy(alpha = 0.7f)) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("Custom options", color = VeyraColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            AspectMode.entries.forEach { mode ->
-                VeyraChip(mode.label, { vm.updateAspect(mode) }, selected = vm.aspectMode == mode)
-            }
-            VeyraChip(
-                label = "Auto-resume",
-                onClick = { vm.updateAutoResume(!vm.autoResume) },
-                selected = vm.autoResume,
+    var picking by remember { mutableStateOf(false) }
+    val buttons = CustomButton.parse(vm.settings.customButtons)
+    GlassSurface(modifier, RoundedCornerShape(50), borderColor = VeyraColors.Violet.copy(alpha = 0.7f), lens = true) {
+        EdgeStrip(Modifier.fillMaxSize().padding(horizontal = 14.dp)) { tuck ->
+            Text(
+                "Custom options",
+                color = VeyraColors.TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = tuck,
             )
+            buttons.forEach { button -> CustomButtonChip(vm, button, tuck) }
+            VeyraChip(if (buttons.isEmpty()) "Add buttons" else "Edit", { picking = true }, tuck, icon = VIcon.Add)
         }
     }
+    if (picking) CustomButtonsDialog(vm) { picking = false }
 }
 
 /** A soft accent light spilling out around the player frame (Settings > Appearance). */

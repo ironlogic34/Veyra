@@ -23,3 +23,15 @@ enum class SettingsCategory(val label: String, val summary: String, val icon: VI
     Gestures("Gestures", "Touch controls on the video", VIcon.Gesture),
     About("About", "Version and what is coming", VIcon.Info),
 }
+
+/** The tabs inside Music. */
+enum class MusicSection(val label: String) {
+    Songs("Songs"),
+    Albums("Albums"),
+    Artists("Artists"),
+    Folders("Folders"),
+    Playlists("Playlists"),
+    Liked("Liked"),
+    Recent("Recent"),
+    Top("Most played"),
+}

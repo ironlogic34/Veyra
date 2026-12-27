@@ -1,29 +1,30 @@
 # Veyra Player
 
-A personal Android media app. This repository is the fresh restart of Veyra: **V1 is video only**
-(audio and streaming are V2). Package: `com.ironlogic.veyra`.
+A personal Android media app: video, music, and streaming between your own devices.
+Package: `com.ironlogic.veyra`.
 
-## What is in version 0.2.0
+## New in 0.4.0 (not yet built against Android)
 
-| Area | Status |
+| Area | What it does |
 |---|---|
-| Player screen: top bar, transport buttons, timeline with scrub preview, quick icons, gear menu | done |
-| Gestures: brightness, volume, seek, hold for 2x, double-tap skip, lock | done |
-| Speed, aspect (Fit / Fill / Stretch / Original), audio and subtitle tracks, subtitle look | done |
-| Queue, related drawer, repeat, A-B loop, sleep timer, volume boost, screenshot, picture-in-picture | done |
-| Theme colour bars, mood presets, background, glass density, button corners | done |
-| Animation style, touch effect, page transition, opening animation, haptics | done |
-| Library: List / Cards / By date, pinned folders, swipe actions, details | done |
-| Settings: two columns on tablet, pages on phone; swipe back | done |
-| Phone portrait design | placeholder until the phone design is shared |
+| File details | Pencil edits name, date, shareable/private, tags and description; tap the title to open them |
+| Tablet panels | Folders and files fold into thin handles; folders open level by level with an animation; sides can be swapped |
+| Continue watching | Collapsible, with a divider line under it |
+| Slime strips | Items squash into a drop at the edges and stretch back out |
+| Liquid background and glass | Slow colour flow with a few palettes; glass edges bend it (Android 13+) |
+| Live search | Names, folders, tags and descriptions; bubble or bottom sheet |
+| Profile | Picture, name, username, device ID; the card folds into an island in portrait |
+| Custom options | Pick which buttons sit under the tablet player |
+| Audio | Sound only (also automatically with the screen off); save a video's audio to Music/Veyra |
 
-## Not built yet
+Limits: renaming the real file needs Android 11+ and works for media library videos (otherwise the
+new name is kept inside Veyra); an edited date is stored in Veyra only; audio can be saved from
+AAC, MP3, Opus (Android 10+), Vorbis and AMR; streaming is unencrypted, so use trusted Wi-Fi only.
 
-1. Real video thumbnails (cards show a gradient placeholder).
-2. Seek-preview thumbnails, subtitle delay, pinch to zoom.
-3. Background playback and notification controls.
-4. Folder picker (the library uses MediaStore only).
-5. V2: music, streaming, casting.
+## Earlier versions
+
+- 0.2.0: player, gestures, themes, library, tablet and phone layouts.
+- 0.3.0: thumbnails, music tab, background playback, streaming.
 
 ## Layout of the code
 
@@ -32,8 +33,9 @@ app/src/main/java/com/ironlogic/veyra/
   MainActivity.kt          entry point, handles "Open with Veyra"
   VeyraViewModel.kt        all screen state; owns the player
   data/                    models, MediaStore loader, small SharedPreferences stores
-  player/                  VeyraPlayer (ExoPlayer wrapper), AspectMode
-  util/                    FolderPath, ResumeLogic, Format, DateGroup, SystemControls  (pure Kotlin, unit-tested)
+  player/                  video and music players, background service
+  stream/                  sharing between your devices over Wi-Fi
+  util/                    FolderPath, Search, ResumeLogic, Format, DateGroup, ...  (mostly pure Kotlin, unit-tested)
   ui/theme/                colours and theme
   ui/components/           GlassSurface, NeuButton, touch ripple, SeekBar, chart, splash, icons
   ui/nav/                  FloatingDock (phone), SideRail (tablet), swipe-back host
@@ -68,5 +70,5 @@ If you want a wrapper later, run `gradle wrapper --gradle-version 9.2.0` once an
   (in Termux: `sdkmanager "platforms;android-36"`).
 - Library versions are at the top of `app/build.gradle.kts`. They are deliberately not the newest:
   Compose 1.12 and later need compileSdk 37 and a newer Android Gradle plugin.
-- This code was written without an Android SDK. Syntax and the plain-logic unit tests were checked,
-  but the Android build itself has never run. If it fails, send the first error from the log.
+- This code was written without an Android SDK. Syntax and the plain-logic unit tests are checked,
+  but version 0.4.0 has not been built against Android yet. If it fails, send the errors from the log.

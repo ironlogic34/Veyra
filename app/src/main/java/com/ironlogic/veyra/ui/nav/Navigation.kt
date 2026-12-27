@@ -1,5 +1,9 @@
 package com.ironlogic.veyra.ui.nav
 
+import androidx.compose.ui.geometry.Offset
+import com.ironlogic.veyra.ui.components.IconTap
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -62,11 +66,12 @@ import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 
-/** Top-level places in the app. [v1] = false means it is shown greyed out until V2. */
-enum class Destination(val label: String, val icon: VIcon, val v1: Boolean) {
-    Video("Video", VIcon.VideoLib, true),
-    Music("Music", VIcon.Music, false),
-    Settings("Settings", VIcon.Settings, true),
+/** Top-level places in the app. */
+enum class Destination(val label: String, val icon: VIcon) {
+    Video("Video", VIcon.VideoLib),
+    Music("Music", VIcon.Music),
+    Stream("Stream", VIcon.Stream),
+    Settings("Settings", VIcon.Settings),
 }
 
 /** Phone navigation: floating glass dock. The selected item grows and shows its label. */
@@ -74,15 +79,27 @@ enum class Destination(val label: String, val icon: VIcon, val v1: Boolean) {
 fun FloatingDock(
     selected: Destination,
     onSelect: (Destination) -> Unit,
+    onSearch: () -> Unit,
+    onSearchPlaced: (Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GlassSurface(modifier = modifier, shape = RoundedCornerShape(36.dp)) {
+    GlassSurface(modifier = modifier, shape = RoundedCornerShape(36.dp), lens = true) {
         Row(
             modifier = Modifier.padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Destination.entries.forEach { dest ->
+                if (dest == Destination.Settings) {
+                    IconTap(
+                        VIcon.Search,
+                        onSearch,
+                        Modifier.onGloballyPositioned {
+                            onSearchPlaced(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
+                        },
+                        size = 44.dp,
+                    )
+                }
                 DockItem(dest, dest == selected) { onSelect(dest) }
             }
         }
@@ -97,12 +114,11 @@ private fun DockItem(dest: Destination, selected: Boolean, onClick: () -> Unit) 
         modifier = Modifier
             .animateContentSize(animationSpec = Motion.spatial())
             .height(52.dp)
-            .alpha(if (dest.v1) 1f else 0.4f)
             .veyraTouch(shape, onClick = onClick)
             .then(
                 if (selected) Modifier.background(VeyraColors.accentHorizontal(), shape) else Modifier,
             )
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -131,6 +147,9 @@ fun SideRail(
     onSelect: (Destination) -> Unit,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
+    onSearch: () -> Unit,
+    /** Reports the middle of the search button, so the search window can grow out of it. */
+    onSearchPlaced: (Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val width by animateDpAsState(
@@ -141,6 +160,7 @@ fun SideRail(
     GlassSurface(
         modifier = modifier.width(width),
         shape = RoundedCornerShape(26.dp),
+        lens = true,
     ) {
         Column(
             modifier = Modifier
@@ -149,11 +169,27 @@ fun SideRail(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Destination.entries.forEach { dest ->
+                if (dest == Destination.Settings) {
+                    Box(
+                        Modifier.onGloballyPositioned {
+                            onSearchPlaced(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
+                        },
+                    ) {
+                        RailItem(
+                            icon = VIcon.Search,
+                            label = "Search",
+                            selected = false,
+                            dimmed = false,
+                            expanded = expanded,
+                            onClick = onSearch,
+                        )
+                    }
+                }
                 RailItem(
                     icon = dest.icon,
                     label = dest.label,
                     selected = dest == selected,
-                    dimmed = !dest.v1,
+                    dimmed = false,
                     expanded = expanded,
                     onClick = { onSelect(dest) },
                 )
@@ -218,14 +254,15 @@ private fun RailItem(
  * underneath. Works with the system back gesture (predictive back) and with a drag that starts
  * near the left edge.
  *
- * [pageBackground] makes every page opaque so the one underneath does not show through.
+ * [pageBackground] is asked per page: pushed pages are opaque so the one underneath does not show
+ * through, while the home page may stay see-through over the moving background.
  */
 @Composable
 fun SwipeBackHost(
     stack: List<Route>,
     onBack: () -> Unit,
     gestureEnabled: Boolean,
-    pageBackground: Modifier,
+    pageBackground: (Route) -> Modifier,
     modifier: Modifier = Modifier,
     content: @Composable (Route) -> Unit,
 ) {
@@ -343,7 +380,7 @@ fun SwipeBackHost(
                                 }
                             }
                         }
-                        .then(pageBackground),
+                        .then(pageBackground(route)),
                 ) {
                     saved.SaveableStateProvider(route.toString()) { content(route) }
                 }
