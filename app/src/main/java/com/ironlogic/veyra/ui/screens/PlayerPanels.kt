@@ -461,7 +461,7 @@ private fun ToolsSection(
             label = "Audio only",
             icon = VIcon.Music,
             selected = vm.player.audioOnly,
-            onClick = { vm.player.setAudioOnly(!vm.player.audioOnly) },
+            onClick = { vm.player.switchAudioOnly(!vm.player.audioOnly) },
         )
         VeyraChip(
             label = vm.extracting?.let { "Saving audio $it%" } ?: "Save audio",

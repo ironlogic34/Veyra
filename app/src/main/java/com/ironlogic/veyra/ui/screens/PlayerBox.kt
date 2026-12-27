@@ -426,7 +426,7 @@ fun VideoPlayerBox(
                         icon = VIcon.Music,
                         active = player.audioOnly,
                         onClick = {
-                            player.setAudioOnly(!player.audioOnly)
+                            player.switchAudioOnly(!player.audioOnly)
                             ui.flash(VIcon.Music, if (player.audioOnly) "Audio only" else "Video on")
                             ui.poke()
                         },

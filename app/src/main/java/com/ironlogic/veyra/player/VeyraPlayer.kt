@@ -319,7 +319,7 @@ class VeyraPlayer(
 
     // ---- picture and sound ----------------------------------------------------------------------
 
-    fun setAudioOnly(on: Boolean) {
+    fun switchAudioOnly(on: Boolean) {
         audioOnly = on
         applyPicture()
     }

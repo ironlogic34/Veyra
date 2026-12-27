@@ -127,7 +127,7 @@ fun CustomButtonChip(vm: VeyraViewModel, button: CustomButton, modifier: Modifie
         }
         CustomButton.AudioOnly -> {
             selected = player.audioOnly
-            action = { player.setAudioOnly(!player.audioOnly) }
+            action = { player.switchAudioOnly(!player.audioOnly) }
         }
         CustomButton.SaveAudio -> {
             enabled = playing
