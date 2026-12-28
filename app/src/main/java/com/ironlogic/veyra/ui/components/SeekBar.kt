@@ -67,6 +67,8 @@ fun SeekBar(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     onDragPosition: (Long?) -> Unit = {},
+    /** Positions to tick on the track (pinned moments). */
+    marks: List<Long> = emptyList(),
 ) {
     var dragFraction by remember { mutableFloatStateOf(-1f) } // -1 = not dragging
     var widthPx by remember { mutableIntStateOf(0) }
@@ -155,6 +157,12 @@ fun SeekBar(
                     size = Size(playedX, trackH),
                     cornerRadius = corner,
                 )
+            }
+            if (durationMs > 0) {
+                marks.forEach { mark ->
+                    val x = size.width * (mark.toFloat() / durationMs).coerceIn(0f, 1f)
+                    drawCircle(Color(0xFFFFD54A), radius = 3.5.dp.toPx(), center = Offset(x, cy))
+                }
             }
             drawCircle(
                 color = VeyraColors.Violet.copy(alpha = if (dragging) 0.35f else 0.22f),

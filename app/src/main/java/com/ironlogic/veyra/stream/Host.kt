@@ -268,14 +268,14 @@ class HostServer(private val context: Context) {
         refresh()
         val folders = core.settings.sharedFolders
         val items = JSONArray()
-        fun add(key: String, title: String, folder: String, duration: Long, size: Long) {
+        fun add(key: String, title: String, folder: String, duration: Long, size: Long, added: Long) {
             items.put(
                 JSONObject().put("key", key).put("title", title).put("folder", folder)
-                    .put("duration", duration).put("size", size),
+                    .put("duration", duration).put("size", size).put("added", added),
             )
         }
-        videos.filter { it.folder in folders && it.shareable }.forEach { add("v${it.id}", it.title, it.folder, it.durationMs, it.sizeBytes) }
-        tracks.filter { it.folder in folders }.forEach { add("a${it.id}", it.title, it.folder, it.durationMs, it.sizeBytes) }
+        videos.filter { it.folder in folders && it.shareable }.forEach { add("v${it.id}", it.title, it.folder, it.durationMs, it.sizeBytes, it.dateAddedSec) }
+        tracks.filter { it.folder in folders }.forEach { add("a${it.id}", it.title, it.folder, it.durationMs, it.sizeBytes, it.dateAddedSec) }
         return JSONObject().put("name", core.settings.deviceName).put("items", items)
     }
 

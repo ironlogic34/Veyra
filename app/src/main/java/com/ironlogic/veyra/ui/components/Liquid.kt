@@ -111,14 +111,18 @@ uniform float3 uB;
 uniform float3 uC;
 uniform float3 uBase;
 
+// No sin() here: with large arguments it loses precision on some phone graphics chips and the
+// noise breaks into straight lines.
 float hash(float2 p) {
-    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+    float3 p3 = fract(float3(p.x, p.y, p.x) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
 float noise(float2 p) {
     float2 i = floor(p);
     float2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
+    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     float top = mix(hash(i), hash(i + float2(1.0, 0.0)), f.x);
     float bottom = mix(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x);
     return mix(top, bottom, f.y);
@@ -129,7 +133,8 @@ float fbm(float2 p) {
     float a = 0.55;
     for (int i = 0; i < 3; i++) {
         v += a * noise(p);
-        p = p * 2.0 + float2(3.1, 1.7);
+        // Each finer layer is turned a little, so grid lines never stack up.
+        p = float2(1.6 * p.x - 1.2 * p.y, 1.2 * p.x + 1.6 * p.y) + float2(3.1, 1.7);
         a *= 0.45;
     }
     return v;
@@ -147,7 +152,8 @@ float3 liquid(float2 xy) {
     float3 col = mix(uBase, uA, smoothstep(0.30, 0.85, f));
     col = mix(col, uB, smoothstep(0.48, 0.88, q.x) * 0.85);
     col = mix(col, uC, smoothstep(0.52, 0.92, r.y) * 0.75);
-    return mix(uBase, col, 0.62);
+    // A very faint grain hides the steps between neighbouring shades.
+    return mix(uBase, col, 0.62) + (hash(xy) - 0.5) / 255.0;
 }
 
 float roundBox(float2 p, float2 hs, float radius) {

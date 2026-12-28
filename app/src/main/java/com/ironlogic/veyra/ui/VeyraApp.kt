@@ -1,5 +1,9 @@
 package com.ironlogic.veyra.ui
 
+import com.ironlogic.veyra.ui.screens.PinEditor
+import com.ironlogic.veyra.ui.screens.TagsDialog
+import com.ironlogic.veyra.ui.screens.DeleteDialog
+import com.ironlogic.veyra.ui.screens.AddLectureDialog
 import com.ironlogic.veyra.ui.screens.SearchOverlay
 import com.ironlogic.veyra.ui.components.resolveGlass
 import com.ironlogic.veyra.ui.components.LocalGlass
@@ -146,11 +150,16 @@ fun VeyraApp(vm: VeyraViewModel) {
     // Fullscreen (tablet), the phone's player page and picture-in-picture all hide the system bars.
     val onPlayerPage = vm.stack.last() == Route.Player
     val immersive = vm.fullscreen || onPlayerPage || vm.inPip
+    val turned = vm.turnOverride
     val orientation = when {
         !immersive || bigScreen || vm.inPip -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        turned == true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        turned == false -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        vm.settings.orientation == PlayerOrientation.Follow -> ActivityInfo.SCREEN_ORIENTATION_USER
         vm.settings.orientation == PlayerOrientation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        vm.settings.orientation == PlayerOrientation.Auto && vm.player.videoHeight > vm.player.videoWidth ->
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        vm.settings.orientation == PlayerOrientation.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        vm.player.tallVideo == null -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        vm.player.tallVideo == true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
     FullscreenEffect(immersive = immersive, orientation = orientation)
@@ -285,7 +294,12 @@ fun VeyraApp(vm: VeyraViewModel) {
                 )
             }
 
+            if (!vm.inPip) PinEditor(vm)
+
             DetailsDialog(vm)
+            TagsDialog(vm)
+            DeleteDialog(vm)
+            AddLectureDialog(vm)
             MusicDialogs(vm)
             CastDialog(vm)
 

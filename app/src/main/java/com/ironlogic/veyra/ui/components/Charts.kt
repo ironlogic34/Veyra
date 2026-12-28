@@ -23,11 +23,22 @@ import com.ironlogic.veyra.ui.theme.VeyraColors
 import java.time.format.TextStyle as DayTextStyle
 import java.util.Locale
 
-/** Smooth line chart of minutes watched per day (the "graph box" in the tablet layout). */
+private fun curve(points: List<Offset>) = Path().apply {
+    moveTo(points.first().x, points.first().y)
+    for (i in 1 until points.size) {
+        val prev = points[i - 1]
+        val cur = points[i]
+        val midX = (prev.x + cur.x) / 2f
+        cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
+    }
+}
+
+/** Smooth lines of minutes per day: watching (filled) and listening (the graph box). */
 @Composable
 fun WatchTimeChart(days: List<DayWatch>, modifier: Modifier = Modifier) {
     val minutes = days.map { it.watchedMs / 60_000f }
-    val maxValue = maxOf(minutes.maxOrNull() ?: 0f, 10f)
+    val heard = days.map { it.listenedMs / 60_000f }
+    val maxValue = maxOf(minutes.maxOrNull() ?: 0f, heard.maxOrNull() ?: 0f, 10f)
 
     Column(modifier) {
         Canvas(
@@ -51,22 +62,15 @@ fun WatchTimeChart(days: List<DayWatch>, modifier: Modifier = Modifier) {
             }
             if (minutes.size < 2) return@Canvas
 
-            val points = minutes.mapIndexed { i, v ->
+            fun place(values: List<Float>) = values.mapIndexed { i, v ->
                 Offset(
-                    x = inset + w * i / (minutes.size - 1),
+                    x = inset + w * i / (values.size - 1),
                     y = h - (v / maxValue) * h * 0.88f - h * 0.04f,
                 )
             }
 
-            val line = Path().apply {
-                moveTo(points.first().x, points.first().y)
-                for (i in 1 until points.size) {
-                    val prev = points[i - 1]
-                    val cur = points[i]
-                    val midX = (prev.x + cur.x) / 2f
-                    cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
-                }
-            }
+            val points = place(minutes)
+            val line = curve(points)
             val fill = Path().apply {
                 addPath(line)
                 lineTo(points.last().x, h)
@@ -86,6 +90,15 @@ fun WatchTimeChart(days: List<DayWatch>, modifier: Modifier = Modifier) {
             )
             points.forEach { p ->
                 drawCircle(Color.White, radius = 3.dp.toPx(), center = p)
+            }
+            val heardPoints = place(heard)
+            drawPath(
+                path = curve(heardPoints),
+                color = VeyraColors.Pink,
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+            heardPoints.forEach { p ->
+                drawCircle(VeyraColors.Pink, radius = 2.5.dp.toPx(), center = p)
             }
         }
         Row(

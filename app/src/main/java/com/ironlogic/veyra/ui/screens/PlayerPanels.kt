@@ -84,6 +84,7 @@ internal fun PlayerMenu(
     onClose: () -> Unit,
     onLock: () -> Unit,
     onScreenshot: () -> Unit,
+    onPinNow: () -> Unit,
     onPip: () -> Unit,
     onFlash: (VIcon, String) -> Unit,
     modifier: Modifier = Modifier,
@@ -150,7 +151,7 @@ internal fun PlayerMenu(
                                 SubtitleSection(vm)
                                 AudioSection(vm)
                             }
-                            else -> AllSections(vm, onSection, onLock, onScreenshot, onPip, onFlash)
+                            else -> AllSections(vm, onSection, onLock, onScreenshot, onPinNow, onPip, onFlash)
                         }
                     }
                 }
@@ -165,9 +166,16 @@ private fun AllSections(
     onSection: (PanelSection) -> Unit,
     onLock: () -> Unit,
     onScreenshot: () -> Unit,
+    onPinNow: () -> Unit,
     onPip: () -> Unit,
     onFlash: (VIcon, String) -> Unit,
 ) {
+    vm.player.current?.let { video ->
+        val pins = vm.study.pinsOf(video.id)
+        SectionTitle("Pins (${pins.size})")
+        VeyraChip("Pin this moment", onPinNow, icon = VIcon.Bookmark)
+        pins.forEach { PinRow(vm, it, onOpen = { vm.player.seekTo(it.positionMs) }) }
+    }
     SectionTitle("Speed")
     SpeedSection(vm, onFlash)
     SectionTitle("Aspect ratio")
@@ -470,6 +478,12 @@ private fun ToolsSection(
         )
         VeyraChip(label = "Night filter", selected = settings.nightFilter, onClick = { settings.nightFilter = !settings.nightFilter })
         VeyraChip(label = "Stop", icon = VIcon.Stop, onClick = { vm.player.stop() })
+        VeyraChip(
+            label = "Delete file",
+            icon = VIcon.Delete,
+            enabled = vm.player.current?.let { it.uri.scheme != "http" } == true,
+            onClick = { vm.player.current?.let { vm.askDelete(it) } },
+        )
         VeyraChip(label = "Auto-play next", selected = settings.autoNext, onClick = { vm.updateAutoNext(!settings.autoNext) })
         VeyraChip(
             label = "Keep playing in background",

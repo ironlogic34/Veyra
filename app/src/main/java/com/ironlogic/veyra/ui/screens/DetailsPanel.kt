@@ -1,5 +1,7 @@
 package com.ironlogic.veyra.ui.screens
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.window.Dialog
 import android.app.DatePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -103,6 +105,13 @@ fun VideoDetails(
                     onClick = { vm.toggleWatched(video) },
                     icon = VIcon.Check,
                 )
+                VeyraChip("Tags", { vm.tagTarget = video }, icon = VIcon.Tag)
+                if (video.uri.scheme != "http") {
+                    if (!vm.study.isLecture(video.id) && vm.videos.any { it.id == video.id }) {
+                        VeyraChip("Add to Study", { vm.studyAdd = setOf(video.id) }, icon = VIcon.Book)
+                    }
+                    VeyraChip("Delete file", { vm.askDelete(video) }, icon = VIcon.Delete)
+                }
             }
             Text(
                 text = vm.descriptionOf(video).ifBlank { "No description yet." },
@@ -194,5 +203,87 @@ internal fun Field(label: String, value: String, onChange: (String) -> Unit, lin
                 .background(Color.White.copy(alpha = 0.07f), RoundedCornerShape(12.dp))
                 .padding(12.dp),
         )
+    }
+}
+
+/** Quick tagging: tap a tag to take it off, tap a known one to put it on, or type a new one. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TagsDialog(vm: VeyraViewModel) {
+    val item = vm.tagTarget ?: return
+    var typed by remember(item.id) { mutableStateOf("") }
+    fun has(tag: String) = item.tags.any { it.equals(tag, ignoreCase = true) }
+    fun addTyped() {
+        val new = Search.parseTags(typed).filterNot { has(it) }
+        if (new.isNotEmpty()) vm.setTags(item, item.tags + new)
+        typed = ""
+    }
+    Dialog(onDismissRequest = { vm.tagTarget = null }) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(VeyraColors.BgRaised, RoundedCornerShape(24.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Tags", color = VeyraColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(item.title, color = VeyraColors.TextMuted, fontSize = 12.sp, maxLines = 1)
+            if (item.tags.isEmpty()) Text("No tags yet.", color = VeyraColors.TextSecondary, fontSize = 13.sp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item.tags.forEach { tag ->
+                    VeyraChip("#$tag", { vm.setTags(item, item.tags - tag) }, selected = true, icon = VIcon.Close)
+                }
+            }
+            val others = vm.allTags.filterNot { has(it) }
+            if (others.isNotEmpty()) {
+                FieldLabel("Used before")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    others.forEach { tag ->
+                        VeyraChip("#$tag", { vm.setTags(item, item.tags + tag) }, icon = VIcon.Add)
+                    }
+                }
+            }
+            Field("New tag", typed, { typed = it })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VeyraChip("Add", { addTyped() }, selected = true, enabled = typed.isNotBlank())
+                VeyraChip("Done", {
+                    addTyped()
+                    vm.tagTarget = null
+                })
+            }
+        }
+    }
+}
+
+/** Asked before deleting where Android does not ask on its own. */
+@Composable
+fun DeleteDialog(vm: VeyraViewModel) {
+    val target = vm.deleteAsk ?: return
+    Dialog(onDismissRequest = { vm.deleteAsk = null }) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(VeyraColors.BgRaised, RoundedCornerShape(24.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Delete this file?", color = VeyraColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "\"${target.title}\" will be removed from your device. This cannot be undone.",
+                color = VeyraColors.TextSecondary,
+                fontSize = 13.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VeyraChip("Delete", { vm.confirmDelete() }, selected = true, icon = VIcon.Delete)
+                VeyraChip("Cancel", { vm.deleteAsk = null })
+            }
+        }
     }
 }

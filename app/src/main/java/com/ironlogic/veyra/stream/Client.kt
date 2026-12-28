@@ -25,7 +25,15 @@ import java.net.URL
 /** Another Veyra device. [address] is "ip:port"; [token] is empty until paired. */
 data class Peer(val name: String, val address: String, val token: String = "", val uid: String = "")
 
-data class RemoteItem(val key: String, val title: String, val folder: String, val durationMs: Long, val sizeBytes: Long) {
+data class RemoteItem(
+    val key: String,
+    val title: String,
+    val folder: String,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    /** 0 when the other device runs an older Veyra that does not send it. */
+    val addedSec: Long = 0L,
+) {
     val isAudio: Boolean get() = key.startsWith("a")
 }
 
@@ -86,10 +94,14 @@ class StreamHub(private val context: Context, private val core: PlaybackCore) {
         private set
     var remoteItems by mutableStateOf<List<RemoteItem>>(emptyList())
         private set
+    /** The folder open on the device being browsed; "" is its top. */
+    var remoteFolder by mutableStateOf("")
     var busy by mutableStateOf(false)
         private set
     var cast by mutableStateOf<Cast?>(null)
         private set
+    /** The casting controls are shrunk into a small bubble. */
+    var castBubble by mutableStateOf(false)
     /** Goes up each time another device casts to us, so the screen can open the player. */
     var arrivals by mutableStateOf(0)
         private set
@@ -191,6 +203,7 @@ class StreamHub(private val context: Context, private val core: PlaybackCore) {
     }
 
     fun browse(peer: Peer?) {
+        if (peer?.name != browsing?.name) remoteFolder = ""
         browsing = peer
         remoteItems = emptyList()
         if (peer == null) return
@@ -203,7 +216,7 @@ class StreamHub(private val context: Context, private val core: PlaybackCore) {
                         val o = array.getJSONObject(it)
                         RemoteItem(
                             o.getString("key"), o.getString("title"), o.getString("folder"),
-                            o.getLong("duration"), o.getLong("size"),
+                            o.getLong("duration"), o.getLong("size"), o.optLong("added"),
                         )
                     }
                 }.getOrNull()
@@ -220,12 +233,34 @@ class StreamHub(private val context: Context, private val core: PlaybackCore) {
         if (browsing?.name == peer.name) browse(null)
     }
 
-    /** Stream one item from the device being browsed. */
-    fun playItem(item: RemoteItem) {
+    /**
+     * Stream one item from the device being browsed. [siblings] is the list it was tapped in, so
+     * Next and Previous move through that folder.
+     */
+    fun playItem(item: RemoteItem, siblings: List<RemoteItem> = listOf(item)) {
         val peer = browsing ?: return
-        val url = Uri.parse("http://${peer.address}/media/${item.key}?t=${peer.token}")
-        playRemote(url, item.key, peer.name, item.title, 0L, item.durationMs)
+        val same = siblings.filter { it.isAudio == item.isAudio }.ifEmpty { listOf(item) }
+        val start = same.indexOfFirst { it.key == item.key }.coerceAtLeast(0)
+        if (item.isAudio) {
+            core.music.play(same.map { remoteTrack(peer, it) }, start)
+        } else {
+            val queue = same.map { remoteVideo(peer, it) }
+            core.video.play(queue[start], queue)
+            arrivals++
+        }
     }
+
+    private fun mediaUrl(peer: Peer, key: String) = Uri.parse("http://${peer.address}/media/$key?t=${peer.token}")
+
+    private fun remoteTrack(peer: Peer, item: RemoteItem) = Track(
+        "${peer.name}/${item.key}".hashCode().toLong(), mediaUrl(peer, item.key), item.title, peer.name,
+        "Streaming", -1L, "Streaming", item.durationMs, item.sizeBytes, 0L,
+    )
+
+    private fun remoteVideo(peer: Peer, item: RemoteItem) = VideoItem(
+        "${peer.name}/${item.key}".hashCode().toLong(), mediaUrl(peer, item.key), item.title,
+        "Streaming", item.durationMs, item.sizeBytes, 0L,
+    )
 
     fun playRemote(
         url: Uri,
@@ -260,6 +295,7 @@ class StreamHub(private val context: Context, private val core: PlaybackCore) {
         Hosting.grants[grant] = key
         val first = Cast(peer, key, title, grant, positionMs, 0L, true, false)
         cast = first
+        castBubble = false
         castJob?.cancel()
         castJob = scope.launch {
             if (!withContext(Dispatchers.IO) { send(first) }) {
@@ -269,6 +305,7 @@ class StreamHub(private val context: Context, private val core: PlaybackCore) {
             }
             core.video.pause()
             core.music.pause()
+            var misses = 0
             while (cast != null) {
                 delay(1_000)
                 val now = cast ?: break
@@ -276,6 +313,12 @@ class StreamHub(private val context: Context, private val core: PlaybackCore) {
                     runCatching { StreamApi.request("http://${peer.address}/status?t=${peer.token}") }.getOrNull()
                 }
                 if (cast == null) break
+                misses = if (status == null) misses + 1 else 0
+                if (misses >= 20) {
+                    core.notice = "Lost ${peer.name}. Casting stopped."
+                    endCast()
+                    break
+                }
                 if (status == null) {
                     cast = now.copy(reconnecting = true)
                 } else if (now.reconnecting && status.optString("title") != now.title) {

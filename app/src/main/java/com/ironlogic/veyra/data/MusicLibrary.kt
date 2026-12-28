@@ -134,6 +134,11 @@ class MusicShelf(private val store: MusicStore) {
         }
     }
 
+    /** Takes a deleted song off the list at once. */
+    fun drop(trackId: Long) {
+        tracks = tracks.filter { it.id != trackId }
+    }
+
     fun toggleLike(track: Track) {
         liked = if (track.id in liked) liked - track.id else liked + track.id
         store.setLiked(liked)

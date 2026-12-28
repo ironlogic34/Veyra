@@ -3,7 +3,19 @@
 A personal Android media app: video, music, and streaming between your own devices.
 Package: `com.ironlogic.veyra`.
 
-## New in 0.4.0 (not yet built against Android)
+## New in 0.6.0
+
+| Area | What it does |
+|---|---|
+| Study tab | Lectures grouped by subject, with their own page: player, pins and comments |
+| Memory pins | Bookmark a moment in any video, name it, add a note and draw on the frame |
+| Revision (flashcards) | Lecture pins come back after 1, 3, 7, 14 and 30 days |
+| Tags and delete | Assign tags from the player or a video's menu; delete the real file |
+| Stream | Browse the other device by folder, with videos and audio apart; the cast bar folds into a bubble |
+| Player | Rotate button, "Follow phone" orientation, pin marks on the timeline |
+| Watch graph | A second line for listening time |
+
+## New in 0.4.0
 
 | Area | What it does |
 |---|---|
@@ -70,5 +82,6 @@ If you want a wrapper later, run `gradle wrapper --gradle-version 9.2.0` once an
   (in Termux: `sdkmanager "platforms;android-36"`).
 - Library versions are at the top of `app/build.gradle.kts`. They are deliberately not the newest:
   Compose 1.12 and later need compileSdk 37 and a newer Android Gradle plugin.
-- This code was written without an Android SDK. Syntax and the plain-logic unit tests are checked,
-  but version 0.4.0 has not been built against Android yet. If it fails, send the errors from the log.
+- The GitHub Actions workflow is what compiles this against Android and runs the unit tests.
+- Debug builds have no fixed signing key, so a new APK may refuse to install over an older one.
+  Uninstalling first removes comments, tags, pins and settings.

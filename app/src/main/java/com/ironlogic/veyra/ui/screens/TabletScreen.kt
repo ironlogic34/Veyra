@@ -175,6 +175,7 @@ fun TabletScreen(
                     MiniPlayer(vm)
                 }
                 Destination.Stream -> StreamScreen(vm, 16.dp, Modifier.weight(1f))
+                Destination.Study -> StudyScreen(vm, 16.dp, Modifier.weight(1f), wide = true)
                 Destination.Settings -> SettingsScreen(vm, 16.dp, Modifier.weight(1f), twoColumns = true)
             }
         }
@@ -605,7 +606,8 @@ private fun GraphPanel(vm: VeyraViewModel, modifier: Modifier = Modifier) {
         Column(Modifier.padding(14.dp)) {
             Text("Watch time", color = VeyraColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             Text(
-                "Last 7 days · ${Format.duration(vm.week.sumOf { it.watchedMs })} total",
+                "7 days · watched ${Format.duration(vm.week.sumOf { it.watchedMs })} · " +
+                    "listened ${Format.duration(vm.week.sumOf { it.listenedMs })}",
                 color = VeyraColors.TextMuted,
                 fontSize = 11.sp,
             )
@@ -812,12 +814,18 @@ private fun CommentsPill(vm: VeyraViewModel, open: Boolean, onClick: () -> Unit,
 
 @Composable
 private fun StreamPill(vm: VeyraViewModel, modifier: Modifier) {
-    OutlinePill(modifier.fillMaxHeight(), VeyraColors.TextMuted, enabled = true, onClick = { vm.castPickerOpen = true }) {
+    val casting = vm.stream.cast
+    OutlinePill(
+        modifier.fillMaxHeight(),
+        if (casting != null) VeyraColors.Violet else VeyraColors.TextMuted,
+        enabled = true,
+        onClick = { if (casting != null) vm.stream.castBubble = false else vm.castPickerOpen = true },
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             VIconImage(VIcon.Stream, Modifier.size(22.dp), VeyraColors.TextSecondary)
             Spacer(Modifier.width(10.dp))
             Text(
-                "Stream this file",
+                if (casting != null) "Casting · show controls" else "Stream this file",
                 color = VeyraColors.TextPrimary,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,

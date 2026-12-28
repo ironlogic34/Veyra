@@ -273,6 +273,20 @@ private fun MoreMenu(vm: VeyraViewModel, item: VideoItem) {
                 },
             )
             DropdownMenuItem(
+                text = { Text("Tags") },
+                onClick = {
+                    open = false
+                    vm.tagTarget = item
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Add to Study") },
+                onClick = {
+                    open = false
+                    vm.studyAdd = setOf(item.id)
+                },
+            )
+            DropdownMenuItem(
                 text = { Text("Save audio") },
                 onClick = {
                     open = false
@@ -284,6 +298,13 @@ private fun MoreMenu(vm: VeyraViewModel, item: VideoItem) {
                 onClick = {
                     open = false
                     vm.detailsItem = item
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Delete file") },
+                onClick = {
+                    open = false
+                    vm.askDelete(item)
                 },
             )
         }
@@ -404,6 +425,15 @@ fun VideoCard(
                     }.joinToString(" · ")
                     if (meta.isNotEmpty()) {
                         Text(meta, color = VeyraColors.TextMuted, fontSize = 12.sp)
+                    }
+                    if (item.tags.isNotEmpty()) {
+                        Text(
+                            item.tags.joinToString(" ") { "#$it" },
+                            color = VeyraColors.Violet,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
                 trailing?.invoke()

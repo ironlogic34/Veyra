@@ -24,7 +24,8 @@ data class VideoItem(
     val shareable: Boolean = true,
 )
 
-data class DayWatch(val date: LocalDate, val watchedMs: Long)
+/** One day: time spent watching videos, and time spent only listening. */
+data class DayWatch(val date: LocalDate, val watchedMs: Long, val listenedMs: Long = 0L)
 
 data class Comment(val positionMs: Long, val text: String, val createdAt: Long)
 
@@ -43,9 +44,17 @@ enum class SortKey(val label: String) {
     Size("Size"),
 }
 
+/** What to list when looking through another device. */
+enum class MediaKind(val label: String) {
+    All("All"),
+    Videos("Videos"),
+    Audio("Audio"),
+}
+
 /** Which way the phone's full-screen player turns. */
 enum class PlayerOrientation(val label: String) {
     Auto("Match video"),
+    Follow("Follow phone"),
     Landscape("Landscape"),
     Portrait("Portrait"),
 }

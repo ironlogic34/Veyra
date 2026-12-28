@@ -174,6 +174,11 @@ class AppSettings(context: Context) {
     /** 0.5 = slower, 2 = faster drag gestures. */
     var gestureSensitivity by floatPref("g_sensitivity", 1f)
 
+    // ---- another device's files ----
+    var remoteKind by enumPref("remote_kind", MediaKind.All, MediaKind.entries)
+    var remoteSort by enumPref("remote_sort", SortKey.Name, SortKey.entries)
+    var remoteSortAscending by boolPref("remote_sort_asc", true)
+
     var videoSort by enumPref("video_sort", SortKey.Added, SortKey.entries)
     var videoSortAscending by boolPref("video_sort_asc", false)
     var orientation by enumPref("orientation", PlayerOrientation.Auto, PlayerOrientation.entries)
@@ -233,6 +238,10 @@ class DetailsStore(context: Context) {
         )
     }
 
+    fun saveTags(id: Long, tags: List<String>) {
+        prefs.edit().putString("tags_$id", tags.joinToString(",")).apply()
+    }
+
     /** [title] null removes the override; [dateSec] null keeps whatever date is set already. */
     fun save(id: Long, title: String?, dateSec: Long?, tags: List<String>, shareable: Boolean) {
         val edit = prefs.edit()
@@ -254,20 +263,30 @@ class SubtitleStore(context: Context) {
     fun setDelayMs(id: Long, ms: Long) = prefs.edit().putLong("delay_$id", ms).apply()
 }
 
-/** Minutes watched per day, shown in the tablet graph. Writes are batched via [flush]. */
+/** Time watched and listened per day, shown in the graph. Writes are batched via [flush]. */
 class WatchStats(context: Context) {
     private val prefs = context.getSharedPreferences("veyra_stats", Context.MODE_PRIVATE)
     private var pendingMs = 0L
+    private var pendingListenMs = 0L
 
     fun add(ms: Long) {
         if (ms > 0) pendingMs += ms
     }
 
+    /** Music, and videos played with the picture turned off. */
+    fun addListening(ms: Long) {
+        if (ms > 0) pendingListenMs += ms
+    }
+
     fun flush() {
-        if (pendingMs <= 0L) return
-        val key = key(LocalDate.now())
-        prefs.edit().putLong(key, prefs.getLong(key, 0L) + pendingMs).apply()
+        if (pendingMs <= 0L && pendingListenMs <= 0L) return
+        val today = LocalDate.now()
+        prefs.edit()
+            .putLong(key(today), prefs.getLong(key(today), 0L) + pendingMs)
+            .putLong(listenKey(today), prefs.getLong(listenKey(today), 0L) + pendingListenMs)
+            .apply()
         pendingMs = 0L
+        pendingListenMs = 0L
     }
 
     /** The last seven days, oldest first, including time not yet flushed. */
@@ -275,12 +294,15 @@ class WatchStats(context: Context) {
         val today = LocalDate.now()
         return (6 downTo 0).map { back ->
             val date = today.minusDays(back.toLong())
-            val stored = prefs.getLong(key(date), 0L)
-            DayWatch(date, if (back == 0) stored + pendingMs else stored)
+            val watched = prefs.getLong(key(date), 0L)
+            val listened = prefs.getLong(listenKey(date), 0L)
+            if (back == 0) DayWatch(date, watched + pendingMs, listened + pendingListenMs)
+            else DayWatch(date, watched, listened)
         }
     }
 
     private fun key(date: LocalDate) = "w_$date"
+    private fun listenKey(date: LocalDate) = "l_$date"
 }
 
 /** Per-video description (the "Description" bar) and local comments. */

@@ -66,6 +66,7 @@ fun PhoneScreen(
             Destination.Video -> PhoneVideo(vm, actions, bottomSpace)
             Destination.Music -> MusicScreen(vm, actions, bottomSpace)
             Destination.Stream -> StreamScreen(vm, bottomSpace)
+            Destination.Study -> StudyScreen(vm, bottomSpace)
             Destination.Settings -> SettingsScreen(vm, bottomSpace)
         }
         Column(

@@ -237,6 +237,20 @@ class MusicPlayer(
         save()
     }
 
+    /** A song file was deleted: drop every copy of it from the queue. */
+    fun forget(trackId: Long) {
+        while (true) {
+            val at = queue.indexOfFirst { it.track.id == trackId }
+            if (at < 0) return
+            if (queue.size == 1) {
+                close()
+                save()
+                return
+            }
+            removeAt(at)
+        }
+    }
+
     fun move(from: Int, to: Int) {
         if (from !in queue.indices || to !in queue.indices || from == to) return
         queue = queue.toMutableList().also { it.add(to, it.removeAt(from)) }

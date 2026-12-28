@@ -1,5 +1,18 @@
 package com.ironlogic.veyra.ui.screens
 
+import com.ironlogic.veyra.data.MediaKind
+import com.ironlogic.veyra.data.SortKey
+import com.ironlogic.veyra.stream.RemoteItem
+import com.ironlogic.veyra.ui.components.SortButton
+import com.ironlogic.veyra.util.FolderPath
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.delay
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -70,11 +83,16 @@ fun StreamScreen(vm: VeyraViewModel, bottomPadding: Dp, modifier: Modifier = Mod
         stream.startDiscovery()
         onDispose { stream.stopDiscovery() }
     }
-    BackHandler(enabled = browsing != null) { stream.browse(null) }
+    // Back goes up one folder first, then leaves the device.
+    val goBack = {
+        if (stream.remoteFolder.isEmpty()) stream.browse(null)
+        else stream.remoteFolder = FolderPath.parent(stream.remoteFolder)
+    }
+    BackHandler(enabled = browsing != null) { goBack() }
 
     Column(modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, top = 10.dp)) {
-            if (browsing != null) IconTap(VIcon.Back, { stream.browse(null) })
+            if (browsing != null) IconTap(VIcon.Back, { goBack() })
             Text(
                 browsing?.name ?: "Stream",
                 color = VeyraColors.TextPrimary,
@@ -251,52 +269,123 @@ private fun DeviceRow(name: String, detail: String, onClick: () -> Unit, trailin
     }
 }
 
+/** The other device's shared files, folder by folder, with videos and audio kept apart. */
 @Composable
 private fun RemoteLibrary(vm: VeyraViewModel, peer: Peer, bottomPadding: Dp, modifier: Modifier) {
     val stream = vm.stream
+    val settings = vm.settings
     var query by remember(peer.name) { mutableStateOf("") }
-    val shown = stream.remoteItems.filter { it.title.contains(query, true) || it.folder.contains(query, true) }
+    val kind = settings.remoteKind
+    val all = stream.remoteItems
+    val ofKind = all.filter {
+        kind == MediaKind.All || (kind == MediaKind.Audio) == it.isAudio
+    }
+    val path = stream.remoteFolder
+    val searching = query.isNotBlank()
+    val folders = if (searching) emptyList() else {
+        FolderPath.children(ofKind.map { it.folder }, path).sortedBy { it.first.lowercase() }
+    }
+    val order: Comparator<RemoteItem> = when (settings.remoteSort) {
+        SortKey.Added -> compareBy { it.addedSec }
+        SortKey.Name -> compareBy { it.title.lowercase() }
+        SortKey.Length -> compareBy { it.durationMs }
+        SortKey.Size -> compareBy { it.sizeBytes }
+    }
+    val files = ofKind
+        .filter { if (searching) it.title.contains(query, true) || it.folder.contains(query, true) else it.folder == path }
+        .sortedWith(if (settings.remoteSortAscending) order else order.reversed())
+    val videos = files.filter { !it.isAudio }
+    val songs = files.filter { it.isAudio }
+
     Column(modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SearchField(query, { query = it }, "Search ${peer.name}", Modifier.weight(1f))
+            SortButton(
+                key = settings.remoteSort,
+                ascending = settings.remoteSortAscending,
+                onPick = { key, ascending ->
+                    settings.remoteSort = key
+                    settings.remoteSortAscending = ascending
+                },
+            )
             IconTap(VIcon.Refresh, { stream.browse(peer) })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MediaKind.entries.forEach { option ->
+                val count = when (option) {
+                    MediaKind.All -> all.size
+                    MediaKind.Videos -> all.count { !it.isAudio }
+                    MediaKind.Audio -> all.count { it.isAudio }
+                }
+                VeyraChip("${option.label} $count", { settings.remoteKind = option }, selected = kind == option)
+            }
+        }
+        if (!searching && path.isNotEmpty()) {
+            Text(path.replace("/", "  ›  "), color = VeyraColors.TextSecondary, fontSize = 12.sp)
         }
         LazyColumn(
             contentPadding = PaddingValues(bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (shown.isEmpty()) {
-                item {
+            if (folders.isEmpty() && files.isEmpty()) {
+                item(key = "none") {
                     Text(
-                        if (stream.busy) "Loading..." else "Nothing is shared here yet.",
+                        when {
+                            stream.busy -> "Loading..."
+                            searching -> "Nothing matches."
+                            else -> "Nothing is shared here."
+                        },
                         color = VeyraColors.TextMuted,
                         fontSize = 13.sp,
                     )
                 }
             }
-            items(shown, key = { it.key }) { item ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .veyraTouch(RoundedCornerShape(14.dp), bounce = false) { stream.playItem(item) }
-                        .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    VIconImage(if (item.isAudio) VIcon.Music else VIcon.Play, Modifier.size(20.dp), VeyraColors.Violet)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            item.title,
-                            color = VeyraColors.TextPrimary,
-                            fontSize = 14.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(item.folder, color = VeyraColors.TextMuted, fontSize = 12.sp)
+            items(folders, key = { "dir:${it.first}" }) { (folder, count) ->
+                RemoteRow(
+                    icon = VIcon.Folder,
+                    title = folder.substringAfterLast('/'),
+                    detail = if (count == 1) "1 file" else "$count files",
+                ) { stream.remoteFolder = folder }
+            }
+            listOf("Videos" to videos, "Audio" to songs).forEach { (label, group) ->
+                if (group.isEmpty()) return@forEach
+                if (kind == MediaKind.All) {
+                    item(key = "head:$label") {
+                        Text(label, color = VeyraColors.Violet, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
+                items(group, key = { it.key }) { item ->
+                    val facts = buildList {
+                        if (item.durationMs > 0) add(Format.time(item.durationMs))
+                        if (item.sizeBytes > 0) add(Format.size(item.sizeBytes))
+                        if (searching) add(item.folder)
+                    }
+                    RemoteRow(
+                        icon = if (item.isAudio) VIcon.Music else VIcon.Play,
+                        title = item.title,
+                        detail = facts.joinToString(" · "),
+                    ) { stream.playItem(item, group) }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun RemoteRow(icon: VIcon, title: String, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .veyraTouch(RoundedCornerShape(14.dp), bounce = false, onClick = onClick)
+            .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VIconImage(icon, Modifier.size(20.dp), VeyraColors.Violet)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = VeyraColors.TextPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotEmpty()) Text(detail, color = VeyraColors.TextMuted, fontSize = 12.sp)
         }
     }
 }
@@ -332,16 +421,41 @@ fun CastDialog(vm: VeyraViewModel) {
     }
 }
 
-/** Sender-side remote control, shown while casting. */
+/**
+ * Sender-side remote control, shown while casting. It shrinks into a small bubble (the arrow, a
+ * swipe up, or a few seconds without touching it) so it never sits on top of the app.
+ */
 @Composable
 fun CastBar(vm: VeyraViewModel, modifier: Modifier = Modifier) {
     val cast = vm.stream.cast ?: return
     var drag by remember { mutableStateOf<Float?>(null) }
+    var touched by remember { mutableIntStateOf(0) }
     val skip = vm.settings.skipStepSec * 1000L
-    GlassSurface(modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+    val bubble = vm.stream.castBubble
+    LaunchedEffect(bubble, touched, cast.key) {
+        if (!bubble) {
+            delay(8_000)
+            vm.stream.castBubble = true
+        }
+    }
+    Box(modifier.fillMaxWidth().animateContentSize(), contentAlignment = Alignment.TopEnd) {
+        if (bubble) {
+            GlassSurface(Modifier.size(48.dp), CircleShape, borderColor = VeyraColors.Violet) {
+                IconTap(
+                    VIcon.Stream,
+                    { vm.stream.castBubble = false },
+                    Modifier.align(Alignment.Center),
+                    tint = VeyraColors.Violet,
+                )
+            }
+        } else {
+            GlassSurface(
+                Modifier.fillMaxWidth().pointerInput(Unit) {
+                    detectVerticalDragGestures { _, amount -> if (amount < -6f) vm.stream.castBubble = true }
+                },
+                RoundedCornerShape(22.dp),
+            ) {
+                Column(Modifier.background(VeyraColors.BgRaised.copy(alpha = 0.9f)).padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(
                         cast.title,
                         color = VeyraColors.TextPrimary,
@@ -356,22 +470,36 @@ fun CastBar(vm: VeyraViewModel, modifier: Modifier = Modifier) {
                         color = VeyraColors.TextMuted,
                         fontSize = 12.sp,
                     )
+                    if (cast.durationMs > 0) {
+                        Slider(
+                            value = drag ?: (cast.positionMs.toFloat() / cast.durationMs).coerceIn(0f, 1f),
+                            onValueChange = { drag = it; touched++ },
+                            onValueChangeFinished = {
+                                drag?.let { vm.stream.control("seek", (it * cast.durationMs).toLong()) }
+                                drag = null
+                            },
+                            colors = SliderDefaults.colors(thumbColor = VeyraColors.Violet, activeTrackColor = VeyraColors.Violet),
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        IconTap(VIcon.Replay, {
+                            vm.stream.control("seek", (cast.positionMs - skip).coerceAtLeast(0L))
+                            touched++
+                        }, size = 40.dp)
+                        IconTap(if (cast.playing) VIcon.Pause else VIcon.Play, {
+                            vm.stream.control("toggle")
+                            touched++
+                        }, size = 40.dp)
+                        IconTap(VIcon.Forward, {
+                            vm.stream.control("seek", cast.positionMs + skip)
+                            touched++
+                        }, size = 40.dp)
+                        Spacer(Modifier.weight(1f))
+                        VeyraChip("Hide", { vm.stream.castBubble = true }, icon = VIcon.ChevronUp)
+                        Spacer(Modifier.width(8.dp))
+                        VeyraChip("Stop", { vm.stream.stopCast() }, icon = VIcon.Close)
+                    }
                 }
-                IconTap(VIcon.Replay, { vm.stream.control("seek", (cast.positionMs - skip).coerceAtLeast(0L)) }, size = 40.dp)
-                IconTap(if (cast.playing) VIcon.Pause else VIcon.Play, { vm.stream.control("toggle") }, size = 40.dp)
-                IconTap(VIcon.Forward, { vm.stream.control("seek", cast.positionMs + skip) }, size = 40.dp)
-                IconTap(VIcon.Close, { vm.stream.stopCast() }, size = 40.dp)
-            }
-            if (cast.durationMs > 0) {
-                Slider(
-                    value = drag ?: (cast.positionMs.toFloat() / cast.durationMs).coerceIn(0f, 1f),
-                    onValueChange = { drag = it },
-                    onValueChangeFinished = {
-                        drag?.let { vm.stream.control("seek", (it * cast.durationMs).toLong()) }
-                        drag = null
-                    },
-                    colors = SliderDefaults.colors(thumbColor = VeyraColors.Violet, activeTrackColor = VeyraColors.Violet),
-                )
             }
         }
     }

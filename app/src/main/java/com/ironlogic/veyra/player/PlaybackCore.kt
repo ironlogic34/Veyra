@@ -59,6 +59,8 @@ class PlaybackCore private constructor(context: Context) {
         watchMicrophone(context)
 
         MainScope().launch {
+            var lastAt = SystemClock.elapsedRealtime()
+            var lastFlushAt = lastAt
             while (true) {
                 val busy = video.isPlaying || music.isPlaying
                 // Loaded subtitles and song fades need finer steps than the normal clock.
@@ -67,6 +69,13 @@ class PlaybackCore private constructor(context: Context) {
                 delay(if (fine) 100L else if (busy) 250L else 500L)
                 video.tick()
                 music.tick()
+                val now = SystemClock.elapsedRealtime()
+                if (music.isPlaying) stats.addListening((now - lastAt).coerceIn(0L, 1_000L))
+                lastAt = now
+                if (now - lastFlushAt > 10_000L) {
+                    stats.flush()
+                    lastFlushAt = now
+                }
                 checkSleep()
             }
         }

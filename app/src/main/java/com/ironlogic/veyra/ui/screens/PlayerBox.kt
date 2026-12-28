@@ -209,6 +209,8 @@ fun VideoPlayerBox(
     onToggleFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
+    /** Show the fullscreen button on a phone too (the small player on the Study page). */
+    expandable: Boolean = false,
 ) {
     val player = vm.player
     val settings = vm.settings
@@ -264,18 +266,23 @@ fun VideoPlayerBox(
         ui.flash(VIcon.Lock, "Controls locked")
     }
 
+    /** The frame on screen, at the video's own size. */
+    fun grab(): Bitmap? {
+        val texture = viewRef[0]?.videoSurfaceView as? TextureView ?: return null
+        return if (player.videoWidth > 0 && player.videoHeight > 0) {
+            texture.getBitmap(player.videoWidth, player.videoHeight)
+        } else {
+            texture.bitmap
+        }
+    }
+
     fun screenshot() {
         if (player.audioOnly) {
             ui.panel = null
             vm.showMessage("Turn the video on to take a screenshot")
             return
         }
-        val texture = viewRef[0]?.videoSurfaceView as? TextureView
-        val bitmap = if (player.videoWidth > 0 && player.videoHeight > 0) {
-            texture?.getBitmap(player.videoWidth, player.videoHeight)
-        } else {
-            texture?.bitmap
-        }
+        val bitmap = grab()
         ui.panel = null
         if (bitmap == null) {
             vm.showMessage("Nothing to capture yet")
@@ -284,6 +291,19 @@ fun VideoPlayerBox(
         scope.launch {
             val saved = withContext(Dispatchers.IO) { saveScreenshot(context, bitmap) }
             vm.showMessage(if (saved) "Saved to Pictures/Veyra" else "Screenshots need Android 10 or newer")
+        }
+    }
+
+    /** Pins this moment, with the frame to draw on when there is one. */
+    fun pin() {
+        ui.panel = null
+        vm.startPin(if (player.audioOnly) null else grab()?.let { Thumbnails.shrink(it, 1600) })
+    }
+
+    LaunchedEffect(vm.pinWanted) {
+        if (vm.pinWanted) {
+            vm.pinWanted = false
+            pin()
         }
     }
 
@@ -357,6 +377,10 @@ fun VideoPlayerBox(
         val showTop = fullscreen || onBack != null
         val insets = if (showTop) Modifier.displayCutoutPadding() else Modifier
         val controlsOn = ui.controlsVisible && !vm.playerLocked && player.current != null
+        // A short box (the Study page on a phone) has room for the essentials only.
+        val small = maxHeight < 300.dp
+        val narrow = maxWidth < 520.dp
+        val portrait = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
 
         GestureLayer(vm, ui, sys)
 
@@ -381,58 +405,95 @@ fun VideoPlayerBox(
         }
 
         // ---- top bar: back + title on the left, settings on the right ----
+        val tool = if (narrow) 40.dp else 48.dp
+        val tools: @Composable () -> Unit = {
+            if (player.current != null) {
+                if (!tablet && showTop) {
+                    PlayerButton(
+                        icon = VIcon.Rotate,
+                        size = tool,
+                        onClick = {
+                            vm.turnOverride = !portrait
+                            ui.poke()
+                        },
+                    )
+                }
+                PlayerButton(
+                    icon = VIcon.Music,
+                    size = tool,
+                    active = player.audioOnly,
+                    onClick = {
+                        player.switchAudioOnly(!player.audioOnly)
+                        ui.flash(VIcon.Music, if (player.audioOnly) "Audio only" else "Video on")
+                        ui.poke()
+                    },
+                )
+                PlayerButton(
+                    icon = VIcon.Tag,
+                    size = tool,
+                    active = player.current?.tags?.isNotEmpty() == true,
+                    onClick = { vm.tagTarget = player.current },
+                )
+                PlayerButton(icon = VIcon.Bookmark, size = tool, onClick = ::pin)
+            }
+        }
         AnimatedVisibility(
             visible = controlsOn || (player.current == null && onBack != null),
             enter = fadeIn(Motion.effects()) + slideInVertically(Motion.spatial()) { -it / 3 },
             exit = fadeOut(Motion.effects()) + slideOutVertically(Motion.effects()) { -it / 3 },
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
                     .then(insets)
                     .padding(horizontal = if (wide) 20.dp else 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (showTop) {
-                    PlayerButton(
-                        icon = VIcon.Back,
-                        onClick = {
-                            player.pause()
-                            if (fullscreen) onToggleFullscreen() else onBack?.invoke()
-                        },
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (narrow) 6.dp else 10.dp),
+                ) {
+                    if (showTop) {
+                        PlayerButton(
+                            icon = VIcon.Back,
+                            size = tool,
+                            onClick = {
+                                player.pause()
+                                if (fullscreen) onToggleFullscreen() else onBack?.invoke()
+                            },
+                        )
+                    }
+                    Text(
+                        text = player.current?.title.orEmpty(),
+                        color = Color.White,
+                        fontSize = if (wide) 18.sp else 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (small) {
+                        if (player.current != null) PlayerButton(icon = VIcon.Bookmark, size = tool, onClick = ::pin)
+                    } else if (!narrow) {
+                        tools()
+                    }
+                    // The embedded frames can expand; fullscreen can collapse.
+                    if ((tablet && (onBack == null || fullscreen)) || expandable) {
+                        PlayerButton(
+                            icon = if (fullscreen) VIcon.Close else VIcon.Expand,
+                            size = tool,
+                            onClick = onToggleFullscreen,
+                        )
+                    }
+                    if (!small) PlayerButton(icon = VIcon.Settings, size = tool, onClick = { ui.open(PanelSection.All) })
                 }
-                Text(
-                    text = player.current?.title.orEmpty(),
-                    color = Color.White,
-                    fontSize = if (wide) 18.sp else 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                // Only the tablet's embedded frame and fullscreen can expand or collapse.
-                if (tablet && (onBack == null || fullscreen)) {
-                    PlayerButton(
-                        icon = if (fullscreen) VIcon.Close else VIcon.Expand,
-                        onClick = onToggleFullscreen,
-                    )
+                // A narrow screen has no room beside the title, so the tools get their own line.
+                if (narrow && !small) {
+                    Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp)) { tools() }
                 }
-                if (player.current != null) {
-                    PlayerButton(
-                        icon = VIcon.Music,
-                        active = player.audioOnly,
-                        onClick = {
-                            player.switchAudioOnly(!player.audioOnly)
-                            ui.flash(VIcon.Music, if (player.audioOnly) "Audio only" else "Video on")
-                            ui.poke()
-                        },
-                    )
-                }
-                PlayerButton(icon = VIcon.Settings, onClick = { ui.open(PanelSection.All) })
             }
         }
 
@@ -474,6 +535,7 @@ fun VideoPlayerBox(
                         onSeek = { player.seekTo(it); ui.poke() },
                         modifier = Modifier.weight(1f),
                         onDragPosition = { ui.scrubMs = it },
+                        marks = player.current?.let { v -> vm.study.pinsOf(v.id).map { it.positionMs } }.orEmpty(),
                     )
                     Text(Format.time(player.durationMs), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
                 }
@@ -483,7 +545,7 @@ fun VideoPlayerBox(
                         TransportRow(vm, ui, large = true, spacing = 20.dp, Modifier.align(Alignment.Center))
                         QuickRight(vm, ui, ::lock, Modifier.align(Alignment.CenterEnd))
                     }
-                } else {
+                } else if (!small) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         QuickLeft(vm, ui)
                         QuickRight(vm, ui, ::lock)
@@ -497,7 +559,7 @@ fun VideoPlayerBox(
             VeyraChip(
                 label = "Reset zoom (${(ui.zoom * 10).roundToInt() / 10f}x)",
                 onClick = { ui.resetZoom() },
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = if (narrow) 112.dp else 64.dp),
             )
         }
         val scrub = ui.scrubMs
@@ -611,6 +673,7 @@ fun VideoPlayerBox(
                 onClose = { ui.panel = null; ui.poke() },
                 onLock = ::lock,
                 onScreenshot = ::screenshot,
+                onPinNow = ::pin,
                 onPip = {
                     ui.panel = null
                     if (!enterPip(context, player)) vm.showMessage("Picture in picture is not available")

@@ -1,5 +1,6 @@
 package com.ironlogic.veyra.ui.nav
 
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.geometry.Offset
 import com.ironlogic.veyra.ui.components.IconTap
 import androidx.compose.ui.layout.positionInRoot
@@ -71,6 +72,7 @@ enum class Destination(val label: String, val icon: VIcon) {
     Video("Video", VIcon.VideoLib),
     Music("Music", VIcon.Music),
     Stream("Stream", VIcon.Stream),
+    Study("Study", VIcon.Book),
     Settings("Settings", VIcon.Settings),
 }
 
@@ -83,10 +85,12 @@ fun FloatingDock(
     onSearchPlaced: (Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Five places and search have to fit across a small phone.
+    val tight = LocalConfiguration.current.screenWidthDp < 420
     GlassSurface(modifier = modifier, shape = RoundedCornerShape(36.dp), lens = true) {
         Row(
-            modifier = Modifier.padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(if (tight) 4.dp else 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (tight) 2.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Destination.entries.forEach { dest ->
@@ -97,17 +101,17 @@ fun FloatingDock(
                         Modifier.onGloballyPositioned {
                             onSearchPlaced(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
                         },
-                        size = 44.dp,
+                        size = if (tight) 40.dp else 44.dp,
                     )
                 }
-                DockItem(dest, dest == selected) { onSelect(dest) }
+                DockItem(dest, dest == selected, tight) { onSelect(dest) }
             }
         }
     }
 }
 
 @Composable
-private fun DockItem(dest: Destination, selected: Boolean, onClick: () -> Unit) {
+private fun DockItem(dest: Destination, selected: Boolean, tight: Boolean, onClick: () -> Unit) {
     val shape = buttonShape(LocalButtonRadius.current)
     val tint = if (selected) VeyraColors.OnAccent else VeyraColors.TextPrimary
     Row(
@@ -118,7 +122,7 @@ private fun DockItem(dest: Destination, selected: Boolean, onClick: () -> Unit) 
             .then(
                 if (selected) Modifier.background(VeyraColors.accentHorizontal(), shape) else Modifier,
             )
-            .padding(horizontal = 13.dp),
+            .padding(horizontal = if (tight) 9.dp else 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {

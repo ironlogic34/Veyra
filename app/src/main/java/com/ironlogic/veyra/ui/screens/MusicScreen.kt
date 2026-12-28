@@ -392,6 +392,7 @@ private fun SongMenu(vm: VeyraViewModel, track: Track, playlist: Playlist?) {
                 vm.musicQuery = ""
             }
             Item("Edit title and artist") { vm.editTarget = track }
+            Item("Delete file") { vm.askDelete(track) }
             if (playlist != null) {
                 Item("Remove from this playlist") { vm.shelf.removeFromPlaylist(playlist.id, track.id) }
             }

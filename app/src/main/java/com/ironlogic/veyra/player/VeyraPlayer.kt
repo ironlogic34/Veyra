@@ -120,6 +120,14 @@ class VeyraPlayer(
     var videoHeight by mutableIntStateOf(0)
         private set
 
+    /**
+     * Whether the video on screen is taller than wide; null until the first one is known. It is
+     * decided once per video, so repeating or buffering can never turn the screen back and forth.
+     */
+    var tallVideo by mutableStateOf<Boolean?>(null)
+        private set
+    private var shapedId: Long? = null
+
     var autoResume: Boolean = true
 
     /** The user turned the picture off and only listens. */
@@ -189,6 +197,14 @@ class VeyraPlayer(
                 // Account for non-square pixels so "Original" shows the right shape.
                 videoWidth = (videoSize.width * videoSize.pixelWidthHeightRatio).toInt()
                 videoHeight = videoSize.height
+            }
+
+            override fun onRenderedFirstFrame() {
+                val id = current?.id ?: return
+                val size = exo.videoSize
+                if (id == shapedId || size.width <= 0 || size.height <= 0) return
+                tallVideo = size.height > size.width * size.pixelWidthHeightRatio
+                shapedId = id
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -347,10 +363,30 @@ class VeyraPlayer(
     fun updateItem(item: VideoItem) {
         val index = queue.indexOfFirst { it.id == item.id }
         if (index >= 0) {
+            val renamed = queue[index].title != item.title
             queue = queue.toMutableList().also { it[index] = item }
-            if (index < exo.mediaItemCount) exo.replaceMediaItem(index, mediaItemOf(item))
+            // Only the name is part of what the player holds; other edits must not disturb it.
+            if (renamed && index < exo.mediaItemCount) exo.replaceMediaItem(index, mediaItemOf(item))
         }
         if (current?.id == item.id) current = item
+    }
+
+    /** A file was deleted: take it out of the queue, or stop if it is the one on screen. */
+    fun forget(id: Long) {
+        val index = queue.indexOfFirst { it.id == id }
+        if (current?.id == id) {
+            current = null
+            queue = emptyList()
+            exo.stop()
+            exo.clearMediaItems()
+            externalSubtitles = emptyList()
+            positionMs = 0L
+            durationMs = 0L
+            error = null
+        } else if (index >= 0) {
+            if (index < exo.mediaItemCount) exo.removeMediaItem(index)
+            queue = queue.filter { it.id != id }
+        }
     }
 
     // ---- speed ------------------------------------------------------------------------------
@@ -543,7 +579,8 @@ class VeyraPlayer(
         bufferedMs = exo.bufferedPosition
         if (exo.duration > 0) durationMs = exo.duration
         if (exo.isPlaying) {
-            stats.add((now - lastTickAt).coerceIn(0L, 1_000L))
+            val passed = (now - lastTickAt).coerceIn(0L, 1_000L)
+            if (audioOnly) stats.addListening(passed) else stats.add(passed)
             if (now - lastSaveAt > 5_000L) saveProgress()
             val a = loopA
             val b = loopB

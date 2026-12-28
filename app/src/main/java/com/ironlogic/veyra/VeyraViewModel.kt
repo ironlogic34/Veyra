@@ -1,5 +1,11 @@
 package com.ironlogic.veyra
 
+import android.app.RecoverableSecurityException
+import android.provider.DocumentsContract
+import com.ironlogic.veyra.data.DrawStroke
+import com.ironlogic.veyra.data.Pin
+import com.ironlogic.veyra.data.StudyStore
+import com.ironlogic.veyra.util.Format
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
@@ -58,6 +64,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+
+/** A file about to be deleted: a video or a song. */
+data class DeleteTarget(val uri: Uri, val title: String, val videoId: Long?, val trackId: Long?)
+
+/** A pin while it is being written; [frame] is the picture of a new one. */
+class PinDraft(val pin: Pin, val frame: Bitmap?, val resume: Boolean)
 
 /** Holds everything the screens need. The player lives here so it survives rotation. */
 class VeyraViewModel(app: Application) : AndroidViewModel(app) {
@@ -126,6 +138,9 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     /** True while the app is shown in the small picture-in-picture window. */
     var inPip by mutableStateOf(false)
 
+    /** The rotate button on the phone player: true = portrait, null = follow the setting. */
+    var turnOverride by mutableStateOf<Boolean?>(null)
+
     /** Set when a file is opened from outside, so the phone layout can show the player page. */
     var pendingOpen by mutableStateOf(false)
 
@@ -143,7 +158,10 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     /** Back one page. Leaving the player page pauses the video and saves the position. */
     fun pop() {
         if (stack.size <= 1) return
-        if (stack.last() == Route.Player) player.pause()
+        if (stack.last() == Route.Player) {
+            player.pause()
+            turnOverride = null
+        }
         stack = stack.dropLast(1)
     }
 
@@ -308,10 +326,12 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- folders added with the system picker ---------------------------------------------------
     fun addFolder(tree: Uri) {
-        try {
-            getApplication<Application>().contentResolver
-                .takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: SecurityException) {
+        val resolver = getApplication<Application>().contentResolver
+        // Write access is only used to delete a file you ask to delete; reading is enough otherwise.
+        val both = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val kept = runCatching { resolver.takePersistableUriPermission(tree, both) }.isSuccess ||
+            runCatching { resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.isSuccess
+        if (!kept) {
             showMessage("That folder cannot be kept")
             return
         }
@@ -320,9 +340,10 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeFolder(tree: String) {
-        runCatching {
-            getApplication<Application>().contentResolver
-                .releasePersistableUriPermission(Uri.parse(tree), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION, Intent.FLAG_GRANT_WRITE_URI_PERMISSION).forEach { mode ->
+            runCatching {
+                getApplication<Application>().contentResolver.releasePersistableUriPermission(Uri.parse(tree), mode)
+            }
         }
         settings.extraFolders = settings.extraFolders - tree
         refreshLibraries()
@@ -334,12 +355,13 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A file opened from the picker or from another app ("Open with Veyra"). */
     fun openUri(uri: Uri) {
-        val item = LibraryLoader.fromUri(getApplication(), uri)
+        val item = details.apply(LibraryLoader.fromUri(getApplication(), uri))
         playVideo(item, listOf(item))
         pendingOpen = true
     }
 
     fun playVideo(item: VideoItem, queue: List<VideoItem>) {
+        turnOverride = null
         player.play(item, queue)
         player.changeSpeed(settings.defaultSpeed)
         playerLocked = false
@@ -517,7 +539,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     /** A system "allow this change?" prompt the Activity has to show. */
     var writeRequest by mutableStateOf<IntentSender?>(null)
         private set
-    private var pendingRename: Pair<VideoItem, String>? = null
+    private var pendingWrite: ((Boolean) -> Unit)? = null
 
     fun descriptionOf(item: VideoItem): String =
         if (item.id == player.current?.id) description else notes.description(item.id)
@@ -567,14 +589,14 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
             showMessage("Saved. The new name is shown in Veyra only")
             return
         }
-        pendingRename = item to newName
+        pendingWrite = { allowed -> renameAllowed(item, newName, allowed) }
         runCatching {
             writeRequest = MediaStore.createWriteRequest(
                 getApplication<Application>().contentResolver,
                 listOf(item.uri),
             ).intentSender
         }.onFailure {
-            pendingRename = null
+            pendingWrite = null
             showMessage("Saved. The new name is shown in Veyra only")
         }
     }
@@ -585,8 +607,12 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onWriteResult(allowed: Boolean) {
-        val (item, newName) = pendingRename ?: return
-        pendingRename = null
+        val next = pendingWrite ?: return
+        pendingWrite = null
+        next(allowed)
+    }
+
+    private fun renameAllowed(item: VideoItem, newName: String, allowed: Boolean) {
         if (!allowed) {
             showMessage("The file was not renamed; Veyra still shows the new name")
             return
@@ -608,6 +634,187 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, fileName) }
         resolver.update(item.uri, values, null, null) > 0
     }.getOrDefault(false)
+
+    // ---- tags -------------------------------------------------------------------------------
+    /** The video whose tags are being edited. */
+    var tagTarget by mutableStateOf<VideoItem?>(null)
+
+    /** Every tag used anywhere, for quick picking. */
+    val allTags: List<String>
+        get() = videos.flatMap { it.tags }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
+
+    fun setTags(item: VideoItem, tags: List<String>) {
+        details.saveTags(item.id, tags)
+        val updated = (videos.firstOrNull { it.id == item.id } ?: item).copy(tags = tags)
+        replaceVideo(updated)
+        if (tagTarget?.id == item.id) tagTarget = updated
+    }
+
+    // ---- deleting files ---------------------------------------------------------------------
+    /** A file waiting for "really delete?" (only where Android does not ask by itself). */
+    var deleteAsk by mutableStateOf<DeleteTarget?>(null)
+
+    fun askDelete(video: VideoItem) = askDelete(DeleteTarget(video.uri, video.title, video.id, null))
+
+    fun askDelete(track: Track) = askDelete(DeleteTarget(track.uri, track.title, null, track.id))
+
+    private fun askDelete(target: DeleteTarget) {
+        if (target.uri.scheme == "http") {
+            showMessage("Delete it on the device that has the file")
+            return
+        }
+        // Android 11 and newer show their own "delete this file?" question.
+        if (Build.VERSION.SDK_INT >= 30 && target.uri.authority == MediaStore.AUTHORITY) {
+            val asked = runCatching {
+                pendingWrite = { allowed -> if (allowed) deleted(target) }
+                writeRequest = MediaStore.createDeleteRequest(
+                    getApplication<Application>().contentResolver,
+                    listOf(target.uri),
+                ).intentSender
+            }.isSuccess
+            if (asked) return
+            pendingWrite = null
+        }
+        deleteAsk = target
+    }
+
+    fun confirmDelete() {
+        val target = deleteAsk ?: return
+        deleteAsk = null
+        delete(target)
+    }
+
+    private fun delete(target: DeleteTarget) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (DocumentsContract.isDocumentUri(app, target.uri)) {
+                        DocumentsContract.deleteDocument(app.contentResolver, target.uri)
+                    } else {
+                        app.contentResolver.delete(target.uri, null, null) > 0
+                    }
+                }
+            }
+            val problem = result.exceptionOrNull()
+            when {
+                result.getOrDefault(false) -> deleted(target)
+                // Android 10 asks separately, then the delete is tried again.
+                Build.VERSION.SDK_INT >= 29 && problem is RecoverableSecurityException -> {
+                    pendingWrite = { allowed -> if (allowed) delete(target) }
+                    writeRequest = problem.userAction.actionIntent.intentSender
+                }
+                else -> showMessage("Could not delete it. For an added folder, remove the folder and add it again.")
+            }
+        }
+    }
+
+    private fun deleted(target: DeleteTarget) {
+        target.videoId?.let { id ->
+            videos = videos.filter { it.id != id }
+            player.forget(id)
+            if (detailsItem?.id == id) detailsItem = null
+            if (tagTarget?.id == id) tagTarget = null
+            if (openLecture == id) openLecture = null
+            if (player.current == null) {
+                fullscreen = false
+                if (stack.last() == Route.Player) pop()
+            }
+            refreshContinue()
+        }
+        target.trackId?.let { id ->
+            music.forget(id)
+            shelf.drop(id)
+        }
+        showMessage("Deleted ${target.title}")
+    }
+
+    // ---- study and pins -----------------------------------------------------------------------
+    val study = StudyStore(app)
+    /** The video open on the Study page. */
+    var openLecture by mutableStateOf<Long?>(null)
+    /** The "add lectures" window is open, with these videos already ticked. */
+    var studyAdd by mutableStateOf<Set<Long>?>(null)
+    /** The pins being revised, in order; null = not revising. */
+    var revision by mutableStateOf<List<Long>?>(null)
+    var revisionIndex by mutableIntStateOf(0)
+    /** A button outside the player asks it to make a pin (it owns the picture). */
+    var pinWanted by mutableStateOf(false)
+    /** The pin being made or edited. */
+    var pinDraft by mutableStateOf<PinDraft?>(null)
+        private set
+
+    fun videoById(id: Long): VideoItem? =
+        videos.firstOrNull { it.id == id } ?: player.current?.takeIf { it.id == id }
+
+    fun startPin(frame: Bitmap?) {
+        val video = player.current ?: return
+        val resume = player.isPlaying
+        val at = player.exo.currentPosition
+        player.pause()
+        pinDraft = PinDraft(Pin(0L, video.id, video.title, at, ""), frame, resume)
+    }
+
+    fun editPin(pin: Pin) {
+        val resume = player.isPlaying
+        player.pause()
+        pinDraft = PinDraft(pin, null, resume)
+    }
+
+    fun finishPin(name: String, note: String, strokes: List<DrawStroke>) {
+        val draft = pinDraft ?: return
+        val pin = draft.pin
+        study.save(
+            pin.copy(
+                name = name.trim().ifEmpty { "Pin at ${Format.time(pin.positionMs)}" },
+                note = note.trim(),
+                strokes = strokes,
+            ),
+            draft.frame,
+        )
+        closePin()
+        showMessage(if (pin.id == 0L) "Pinned" else "Pin saved")
+    }
+
+    fun closePin() {
+        val draft = pinDraft ?: return
+        pinDraft = null
+        if (draft.resume && player.current?.id == draft.pin.videoId) player.exo.play()
+    }
+
+    /** Opens a video on the Study page, at [atMs] when given. */
+    fun showLecture(videoId: Long, atMs: Long? = null) {
+        val video = videoById(videoId)
+        if (video == null) {
+            showMessage("That file is not in the library any more")
+            return
+        }
+        destination = Destination.Study
+        openLecture = videoId
+        if (player.current?.id != videoId) playVideo(video, listOf(video))
+        if (atMs != null) {
+            player.seekTo(atMs)
+            player.exo.play()
+        }
+    }
+
+    fun startRevision(pins: List<Pin>) {
+        if (pins.isEmpty()) return
+        player.pause()
+        revisionIndex = 0
+        revision = pins.map { it.id }
+    }
+
+    fun answerRevision(remembered: Boolean) {
+        val list = revision ?: return
+        list.getOrNull(revisionIndex)?.let { study.review(it, remembered) }
+        if (revisionIndex + 1 >= list.size) {
+            revision = null
+            showMessage("Revision done")
+        } else {
+            revisionIndex++
+        }
+    }
 
     // ---- saving a video's sound -------------------------------------------------------------
     /** Percent done while a video's audio is being saved, otherwise null. */

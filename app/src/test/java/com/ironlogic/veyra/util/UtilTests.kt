@@ -156,3 +156,27 @@ class FolderTreeTest {
         assertFalse(FolderPath.isUnder("MoviesOld", "Movies"))
     }
 }
+
+class RevisionTest {
+    @Test
+    fun rememberedPinsComeBackLaterAndLater() {
+        var stage = 0
+        var day = Revision.firstDue(100L)
+        assertEquals(101L, day)
+        val gaps = (1..5).map {
+            val (next, due) = Revision.review(stage, true, day)
+            val gap = due - day
+            stage = next
+            day = due
+            gap
+        }
+        assertEquals(listOf(3L, 7L, 14L, 30L, 30L), gaps)
+    }
+
+    @Test
+    fun aForgottenPinStartsOver() {
+        assertEquals(0 to 201L, Revision.review(3, false, 200L))
+        assertTrue(Revision.isDue(201L, 201L))
+        assertFalse(Revision.isDue(202L, 201L))
+    }
+}
