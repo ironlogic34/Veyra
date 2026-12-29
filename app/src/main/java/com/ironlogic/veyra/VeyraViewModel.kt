@@ -206,6 +206,11 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     var week by mutableStateOf<List<DayWatch>>(stats.last7())
         private set
 
+    /** Seven days of study time by subject, refreshed with the watch graph. */
+    // Keep this state above init: the startup coroutine writes it immediately.
+    var studyDays by mutableStateOf<Map<Long, Map<String, Long>>>(stats.studyDays())
+        private set
+
     /** The video whose Details dialog is open (null = none). */
     var detailsItem by mutableStateOf<VideoItem?>(null)
 
@@ -747,9 +752,6 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     val studySync = core.studySync
     private var appVisible = true
 
-    /** Seven days of study time by subject, refreshed with the watch graph. */
-    var studyDays by mutableStateOf<Map<Long, Map<String, Long>>>(stats.studyDays())
-        private set
     // Where you are in Study, kept here so that turning the tablet does not lose it.
     var studyTab by mutableIntStateOf(0)
     var studySubject by mutableStateOf("")
