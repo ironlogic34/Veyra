@@ -1,0 +1,97 @@
+VEYRA 0.7.0 — STARTUP CRASH LOG
+Captured from Samsung bugreport ZIP supplied on 2026-12-29.
+
+DEVICE
+------
+Device: Samsung Galaxy Tab S6 Lite
+Model: SM-P613
+Build fingerprint/build info: gta4xlvewifixx-user 14 UP1A.231005.007 P613XXS8CYE1 release-keys
+Android version: 14
+Application ID: com.ironlogic.veyra
+Affected app version: 0.7.0
+Known comparison: Veyra 0.6.0 launches successfully on this device.
+Crash thread: main
+First captured crash: 2026-12-29 12:58:19.309
+Further captured crashes: 12:58:23.961, 12:58:40.100, 12:58:43.533
+Source file in this report: dumpstate.txt
+Device serial number intentionally omitted.
+
+PRIMARY EXCEPTION
+-----------------
+java.lang.NullPointerException: Attempt to invoke interface method
+'void androidx.compose.runtime.MutableState.setValue(java.lang.Object)'
+on a null object reference
+
+APK stack references:
+- VeyraViewModel.setStudyDays(VeyraViewModel.kt:1320)
+- VeyraViewModel$1.invokeSuspend(VeyraViewModel.kt:240)
+- VeyraViewModel.<init>(VeyraViewModel.kt:237)
+- MainActivity.onCreate(MainActivity.kt:29)
+
+FULL STACK TRACE (first captured occurrence)
+--------------------------------------------
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: FATAL EXCEPTION: main
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: Process: com.ironlogic.veyra, PID: 15688
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: java.lang.NullPointerException: Attempt to invoke interface method 'void androidx.compose.runtime.MutableState.setValue(java.lang.Object)' on a null object reference
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at com.ironlogic.veyra.VeyraViewModel.setStudyDays(VeyraViewModel.kt:1320)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at com.ironlogic.veyra.VeyraViewModel.access$setStudyDays(VeyraViewModel.kt:77)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at com.ironlogic.veyra.VeyraViewModel$1.invokeSuspend(VeyraViewModel.kt:240)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:33)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at kotlinx.coroutines.internal.DispatchedContinuationKt.resumeCancellableWith(DispatchedContinuation.kt:359)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at kotlinx.coroutines.intrinsics.CancellableKt.startCoroutineCancellable(Cancellable.kt:26)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at kotlinx.coroutines.CoroutineStart.invoke(CoroutineStart.kt:358)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at kotlinx.coroutines.AbstractCoroutine.start(AbstractCoroutine.kt:124)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at kotlinx.coroutines.BuildersKt__Builders_commonKt.launch(Builders.common.kt:52)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at kotlinx.coroutines.BuildersKt.launch(dex-id-47634e825a93eba01a3b89e6fcb0e2f71ef9e9a0:1)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at kotlinx.coroutines.BuildersKt__Builders_commonKt.launch$default(Builders.common.kt:43)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at kotlinx.coroutines.BuildersKt.launch$default(dex-id-47634e825a93eba01a3b89e6fcb0e2f71ef9e9a0:1)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at com.ironlogic.veyra.VeyraViewModel.<init>(VeyraViewModel.kt:237)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at java.lang.reflect.Constructor.newInstance0(Native Method)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at java.lang.reflect.Constructor.newInstance(Constructor.java:343)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.ViewModelProvider$AndroidViewModelFactory.create(ViewModelProvider.android.kt:295)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.ViewModelProvider$AndroidViewModelFactory.create(ViewModelProvider.android.kt:287)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.ViewModelProvider$AndroidViewModelFactory.create(ViewModelProvider.android.kt:261)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.SavedStateViewModelFactory.create(SavedStateViewModelFactory.android.kt:142)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.SavedStateViewModelFactory.create(SavedStateViewModelFactory.android.kt:112)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.viewmodel.internal.ViewModelProviderImpl_androidKt.createViewModel(ViewModelProviderImpl.android.kt:35)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.viewmodel.internal.ViewModelProviderImpl.getViewModel$lifecycle_viewmodel(ViewModelProviderImpl.kt:59)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.viewmodel.internal.ViewModelProviderImpl.getViewModel$lifecycle_viewmodel$default(ViewModelProviderImpl.kt:43)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.ViewModelProvider.get(ViewModelProvider.android.kt:90)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.ViewModelLazy.getValue(ViewModelLazy.kt:52)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at androidx.lifecycle.ViewModelLazy.getValue(ViewModelLazy.kt:35)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at com.ironlogic.veyra.MainActivity.getVm(MainActivity.kt:18)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at com.ironlogic.veyra.MainActivity.onCreate(MainActivity.kt:29)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.app.Activity.performCreate(Activity.java:8995)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.app.Activity.performCreate(Activity.java:8964)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.app.Instrumentation.callActivityOnCreate(Instrumentation.java:1456)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.app.ActivityThread.performLaunchActivity(ActivityThread.java:4146)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.app.ActivityThread.handleLaunchActivity(ActivityThread.java:4322)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.app.servertransaction.LaunchActivityItem.execute(LaunchActivityItem.java:103)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.app.servertransaction.TransactionExecutor.executeCallbacks(TransactionExecutor.java:139)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.app.servertransaction.TransactionExecutor.execute(TransactionExecutor.java:96)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.app.ActivityThread$H.handleMessage(ActivityThread.java:2685)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.os.Handler.dispatchMessage(Handler.java:106)
+12-29 12:58:19.309 10343 15688 15688 E AndroidRuntime: 	at android.os.Looper.loopOnce(Looper.java:230)
+
+REPEATED CRASH CONFIRMATION
+---------------------------
+The same NullPointerException and the same VeyraViewModel stack locations were captured again:
+- 2026-12-29 12:58:23.961, PID 15877
+- 2026-12-29 12:58:40.100, PID 16890
+- 2026-12-29 12:58:43.533, PID 17104
+
+SOURCE INSPECTION / ROOT CAUSE
+------------------------------
+In the veyra-v0.7.0 source, VeyraViewModel.init launches a viewModelScope coroutine. The coroutine immediately assigns:
+
+    studyDays = stats.studyDays()
+
+The studyDays delegated Compose state was declared textually below that init block. Kotlin initializes property initializers and init blocks in source order. Because viewModelScope.launch can begin executing immediately on the main thread, the coroutine could reach the setter before the backing MutableState for studyDays had been initialized. This produced the null MutableState receiver.
+
+The APK's reported setter line is VeyraViewModel.kt:1320. In the checked-out Git source, the property declaration was at line 751; line numbers differ between the APK build and the repository snapshot, but the symbol and call site match.
+
+FIX APPLIED ON DEBUG BRANCH
+---------------------------
+Moved the studyDays Compose state declaration above the init block, immediately after the week state declaration. The startup coroutine and its refresh behavior are unchanged. No settings, study records, pins, or persisted data formats were changed.
+
+This report contains the relevant AndroidRuntime stack trace, not the entire 134 MB dumpstate file.
