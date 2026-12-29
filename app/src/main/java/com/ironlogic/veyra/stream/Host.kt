@@ -40,8 +40,11 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.security.SecureRandom
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 const val SERVICE_TYPE = "_veyra._tcp."
 private const val PORT = 8765
@@ -86,9 +89,11 @@ private class Request(
     val path: String,
     val query: Map<String, String>,
     val headers: Map<String, String>,
-    val body: String,
+    val raw: ByteArray,
     val from: String,
-)
+) {
+    val body: String get() = String(raw, Charsets.UTF_8)
+}
 
 /**
  * A very small web server for your own devices on the same Wi-Fi. A device pairs once with the
@@ -171,7 +176,15 @@ class HostServer(private val context: Context) {
             headers[header.substringBefore(':').trim().lowercase()] = header.substringAfter(':').trim()
         }
         val length = headers["content-length"]?.toIntOrNull() ?: 0
-        if (length !in 0..16_000) return null
+        val target = first[1]
+        val query = target.substringAfter('?', "")
+            .split('&')
+            .filter { '=' in it }
+            .associate { it.substringBefore('=') to Uri.decode(it.substringAfter('=')) }
+        // Only a paired device may send something large, and only to be synced.
+        val syncing = target.startsWith("/sync") || target.startsWith("/pinimage/")
+        val limit = if (syncing && fullyPaired(query["t"].orEmpty())) 8_000_000 else 16_000
+        if (length !in 0..limit) return null
         val body = ByteArray(length)
         var done = 0
         while (done < length) {
@@ -179,12 +192,13 @@ class HostServer(private val context: Context) {
             if (n < 0) return null
             done += n
         }
-        val target = first[1]
-        val query = target.substringAfter('?', "")
-            .split('&')
-            .filter { '=' in it }
-            .associate { it.substringBefore('=') to Uri.decode(it.substringAfter('=')) }
-        return Request(first[0], target.substringBefore('?'), query, headers, String(body, Charsets.UTF_8), from)
+        return Request(first[0], target.substringBefore('?'), query, headers, body, from)
+    }
+
+    /** A device that paired with the PIN (not one that only holds a study pass). */
+    private fun fullyPaired(token: String): Boolean {
+        val entry = tokens.getString(token, null) ?: return false
+        return token.isNotEmpty() && !entry.startsWith("study|")
     }
 
     private fun route(r: Request, out: OutputStream) {
@@ -194,11 +208,16 @@ class HostServer(private val context: Context) {
         if (what == "pair" && r.method == "POST") return pair(r, out)
 
         val token = r.query["t"].orEmpty()
-        val paired = token.isNotEmpty() && tokens.contains(token)
+        val paired = fullyPaired(token)
         val granted = token.isNotEmpty() && Hosting.grants[token] == key && (what == "media" || what == "comments")
-        if (!paired && !granted) return reply(out, 401, JSONObject().put("error", "not paired"))
+        // A study pass opens the files that are in Study, and nothing else.
+        val studyPass = token.isNotEmpty() && !paired && tokens.contains(token) &&
+            (what == "media" || what == "comments") && isStudyFile(key)
+        if (!paired && !granted && !studyPass) return reply(out, 401, JSONObject().put("error", "not paired"))
 
         when {
+            what == "sync" && r.method == "POST" -> sync(r, token, out)
+            what == "pinimage" -> pinImage(key, r, out)
             what == "library" -> reply(out, 200, library())
             what == "media" -> media(key, r, out)
             what == "comments" && (granted || shared(key)) -> comments(key, r, out)
@@ -239,6 +258,71 @@ class HostServer(private val context: Context) {
         )
     }
 
+    // ---- study sync ------------------------------------------------------------------------------
+
+    /** The study data belongs to the main thread, so work on it happens there. */
+    private fun <T> onMain(block: () -> T): T {
+        val task = FutureTask(Callable { block() })
+        main.post(task)
+        return task.get(10, TimeUnit.SECONDS)
+    }
+
+    private fun isStudyFile(key: String): Boolean {
+        if (!key.startsWith("v")) return false
+        val id = key.drop(1).toLongOrNull() ?: return false
+        val me = core.settings.uid
+        return onMain { core.study.lectures.any { it.owner == me && it.mediaId == id } }
+    }
+
+    private fun sync(r: Request, token: String, out: OutputStream) {
+        val body = JSONObject(r.body)
+        // Who is asking comes from the pairing, not from what the request claims.
+        val entry = tokens.getString(token, "").orEmpty()
+        val uid = entry.substringBefore('|')
+        val name = entry.substringAfter('|')
+        val back = body.optJSONObject("back")
+        val hidden = DetailsStore(context).privateIds()
+        val answer = onMain {
+            core.studySync.noteSynced(name)
+            if (back != null) {
+                val port = back.optInt("port")
+                if (port in 1..65_535) {
+                    core.studySync.link(Peer(name, "${r.from}:$port", back.optString("token"), uid))
+                }
+            }
+            val data = body.optJSONObject("data")
+            val result = JSONObject()
+            if (data != null) {
+                core.study.merge(data)
+                result.put("data", core.study.export(hidden))
+            } else {
+                result.put("same", body.optString("digest") == core.study.digest(hidden))
+            }
+            val want = JSONArray()
+            core.study.missingImages().forEach { want.put(it) }
+            result.put("want", want)
+        }
+        reply(out, 200, answer)
+    }
+
+    private fun pinImage(key: String, r: Request, out: OutputStream) {
+        val id = key.toLongOrNull() ?: return reply(out, 404, JSONObject())
+        if (r.method == "POST") {
+            // Only pictures of pins we know about are accepted.
+            if (id !in onMain { core.study.missingImages() }) return reply(out, 200, JSONObject())
+            core.study.writeImage(id, r.raw)
+            main.post { core.study.noteImagesArrived() }
+            return reply(out, 200, JSONObject())
+        }
+        val bytes = core.study.imageBytes(id) ?: return reply(out, 404, JSONObject())
+        out.write(
+            "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                .toByteArray(),
+        )
+        out.write(bytes)
+        out.flush()
+    }
+
     // ---- what is shared -------------------------------------------------------------------------
 
     @Synchronized
@@ -256,7 +340,10 @@ class HostServer(private val context: Context) {
         val id = key.drop(1).toLongOrNull() ?: return null
         val folders = core.settings.sharedFolders
         return when (key.firstOrNull()) {
-            'v' -> videos.firstOrNull { it.id == id && (!onlyShared || (it.folder in folders && it.shareable)) }?.uri
+            // Adding a video to Study shares that one file with paired devices, unless it is private.
+            'v' -> videos.firstOrNull {
+                it.id == id && (!onlyShared || (it.shareable && (it.folder in folders || isStudyFile(key))))
+            }?.uri
             'a' -> tracks.firstOrNull { it.id == id && (!onlyShared || it.folder in folders) }?.uri
             else -> null
         }

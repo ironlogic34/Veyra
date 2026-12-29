@@ -174,7 +174,7 @@ fun TabletScreen(
                     MusicScreen(vm, actions, 16.dp, Modifier.weight(1f))
                     MiniPlayer(vm)
                 }
-                Destination.Stream -> StreamScreen(vm, 16.dp, Modifier.weight(1f))
+                Destination.Stream -> StreamScreen(vm, 16.dp, Modifier.weight(1f), wide = true)
                 Destination.Study -> StudyScreen(vm, 16.dp, Modifier.weight(1f), wide = true)
                 Destination.Settings -> SettingsScreen(vm, 16.dp, Modifier.weight(1f), twoColumns = true)
             }

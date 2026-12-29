@@ -11,6 +11,7 @@ import com.ironlogic.veyra.data.Comment
 import com.ironlogic.veyra.data.Track
 import com.ironlogic.veyra.data.VideoItem
 import com.ironlogic.veyra.player.PlaybackCore
+import com.ironlogic.veyra.util.StudyLogic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -67,6 +68,35 @@ object StreamApi {
             val code = connection.responseCode
             if (code !in 200..299) throw IllegalStateException("HTTP $code")
             return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Sends a small file (a pin's picture). */
+    fun upload(url: String, bytes: ByteArray) {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 4_000
+            connection.readTimeout = 20_000
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.setRequestProperty("Content-Type", "application/octet-stream")
+            connection.outputStream.use { it.write(bytes) }
+            if (connection.responseCode !in 200..299) throw IllegalStateException("HTTP ${connection.responseCode}")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun download(url: String): ByteArray {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 4_000
+            connection.readTimeout = 20_000
+            if (connection.responseCode !in 200..299) throw IllegalStateException("HTTP ${connection.responseCode}")
+            return connection.inputStream.use { it.readBytes() }
         } finally {
             connection.disconnect()
         }
@@ -228,6 +258,7 @@ class StreamHub(private val context: Context, private val core: PlaybackCore) {
     }
 
     fun forget(peer: Peer) {
+        if (peer.uid.isNotEmpty()) core.studySync.unlink(peer.uid)
         saved = saved.filter { it.name != peer.name }
         store()
         if (browsing?.name == peer.name) browse(null)
@@ -257,8 +288,15 @@ class StreamHub(private val context: Context, private val core: PlaybackCore) {
         "Streaming", -1L, "Streaming", item.durationMs, item.sizeBytes, 0L,
     )
 
+    /** The same id a lecture or pin of this file has, so they find each other. */
+    private fun remoteVideoId(uid: String?, fallback: String, key: String): Long {
+        val mediaId = key.drop(1).toLongOrNull()
+        return if (uid.isNullOrEmpty() || mediaId == null) "$fallback/$key".hashCode().toLong()
+        else StudyLogic.remoteId(uid, mediaId)
+    }
+
     private fun remoteVideo(peer: Peer, item: RemoteItem) = VideoItem(
-        "${peer.name}/${item.key}".hashCode().toLong(), mediaUrl(peer, item.key), item.title,
+        remoteVideoId(peer.uid, peer.name, item.key), mediaUrl(peer, item.key), item.title,
         "Streaming", item.durationMs, item.sizeBytes, 0L,
     )
 
@@ -270,7 +308,7 @@ class StreamHub(private val context: Context, private val core: PlaybackCore) {
         positionMs: Long,
         durationMs: Long = 0L,
     ) {
-        val id = "$source/$key".hashCode().toLong()
+        val id = remoteVideoId(core.studySync.uidAt(url.encodedAuthority.orEmpty()), source, key)
         if (key.startsWith("a")) {
             val track = Track(id, url, title, source, "Streaming", -1L, "Streaming", durationMs, 0L, 0L)
             core.music.play(listOf(track), 0)

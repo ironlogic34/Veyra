@@ -3,6 +3,23 @@
 A personal Android media app: video, music, and streaming between your own devices.
 Package: `com.ironlogic.veyra`.
 
+## New in 0.7.0
+
+| Area | What it does |
+|---|---|
+| Pin labels | Important, Doubt, Formula, Revision and your own, each with a colour |
+| Quick pin | A small floating box: pick a label, type a line, save; "Draw on frame" opens the full editor |
+| Study sync | Lectures, pins (with drawings) and labels are kept the same on paired devices |
+| Chapters | Each lecture has a subject and chapter; pins are listed and filtered by them |
+| PDF export | The listed pins as A4 notes, with pictures and drawings |
+| Dashboard | Revision due, study time and streak, open doubts, weak chapters |
+| Tablet | Study and Stream have a big left area and a side panel |
+
+Sync: pair once in the Stream tab and keep hosting on at the device you paired with. That device
+does not need to pair back. To play a lecture, hosting must be on at the device that has the file.
+Adding a video to Study makes that one file visible to paired devices unless it is marked private.
+Comments of a streamed video stay on the device that has the file.
+
 ## New in 0.6.0
 
 | Area | What it does |
@@ -83,5 +100,7 @@ If you want a wrapper later, run `gradle wrapper --gradle-version 9.2.0` once an
 - Library versions are at the top of `app/build.gradle.kts`. They are deliberately not the newest:
   Compose 1.12 and later need compileSdk 37 and a newer Android Gradle plugin.
 - The GitHub Actions workflow is what compiles this against Android and runs the unit tests.
-- Debug builds have no fixed signing key, so a new APK may refuse to install over an older one.
-  Uninstalling first removes comments, tags, pins and settings.
+- Updates install over the old app only when every build is signed with the same key. Add the key
+  once as a GitHub secret named `VEYRA_KEYSTORE_B64` (Settings, Secrets and variables, Actions).
+  The key file is never committed. Without the secret each build gets a new throwaway key, and
+  installing it means uninstalling first, which removes comments, tags, pins and settings.

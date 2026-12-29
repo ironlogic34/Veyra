@@ -1,6 +1,9 @@
 package com.ironlogic.veyra.ui
 
 import com.ironlogic.veyra.ui.screens.PinEditor
+import com.ironlogic.veyra.ui.screens.QuickPin
+import com.ironlogic.veyra.ui.screens.PlaceDialog
+import com.ironlogic.veyra.ui.screens.LabelsDialog
 import com.ironlogic.veyra.ui.screens.TagsDialog
 import com.ironlogic.veyra.ui.screens.DeleteDialog
 import com.ironlogic.veyra.ui.screens.AddLectureDialog
@@ -185,7 +188,9 @@ fun VeyraApp(vm: VeyraViewModel) {
         if (vm.stream.arrivals > seenArrivals) {
             vm.playerLocked = false
             vm.nowPlayingOpen = false
-            if (!useTabletLayout) vm.push(Route.Player) else vm.destination = Destination.Video
+            // The tablet's Stream page has its own player, so it stays there.
+            if (!useTabletLayout) vm.push(Route.Player)
+            else if (vm.destination != Destination.Stream) vm.destination = Destination.Video
         }
         seenArrivals = vm.stream.arrivals
     }
@@ -294,12 +299,17 @@ fun VeyraApp(vm: VeyraViewModel) {
                 )
             }
 
-            if (!vm.inPip) PinEditor(vm)
+            if (!vm.inPip) {
+                QuickPin(vm)
+                PinEditor(vm)
+            }
 
             DetailsDialog(vm)
             TagsDialog(vm)
             DeleteDialog(vm)
             AddLectureDialog(vm)
+            PlaceDialog(vm)
+            LabelsDialog(vm)
             MusicDialogs(vm)
             CastDialog(vm)
 

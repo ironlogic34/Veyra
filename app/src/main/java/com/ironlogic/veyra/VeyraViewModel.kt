@@ -3,8 +3,10 @@ package com.ironlogic.veyra
 import android.app.RecoverableSecurityException
 import android.provider.DocumentsContract
 import com.ironlogic.veyra.data.DrawStroke
+import com.ironlogic.veyra.data.Lecture
+import com.ironlogic.veyra.data.PdfExport
+import com.ironlogic.veyra.util.StudyLogic
 import com.ironlogic.veyra.data.Pin
-import com.ironlogic.veyra.data.StudyStore
 import com.ironlogic.veyra.util.Format
 import android.app.Application
 import android.content.ComponentName
@@ -235,6 +237,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             while (true) {
                 week = stats.last7()
+                studyDays = stats.studyDays()
                 refreshContinue()
                 delay(5_000)
             }
@@ -255,6 +258,12 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 delay(3_000)
                 syncComments()
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(8_000)
+                if (appVisible) studySync.syncNow()
             }
         }
         val resolver = app.contentResolver
@@ -318,7 +327,11 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
             !useSong && video?.folder == "Opened files" ->
                 showMessage("Only videos in your library can be cast")
             useSong && song != null -> stream.startCast(peer, "a${song.id}", song.title, music.positionMs)
-            video != null -> stream.startCast(peer, "v${video.id}", video.title, player.positionMs)
+            video != null -> {
+                // A study video that is also here goes out under its id on this device.
+                val id = videos.firstOrNull { it.uri == video.uri }?.id ?: video.id
+                stream.startCast(peer, "v$id", video.title, player.positionMs)
+            }
             else -> showMessage("Play something first")
         }
         castPickerOpen = false
@@ -730,7 +743,40 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- study and pins -----------------------------------------------------------------------
-    val study = StudyStore(app)
+    val study = core.study
+    val studySync = core.studySync
+    private var appVisible = true
+
+    /** Seven days of study time by subject, refreshed with the watch graph. */
+    var studyDays by mutableStateOf<Map<Long, Map<String, Long>>>(stats.studyDays())
+        private set
+    // Where you are in Study, kept here so that turning the tablet does not lose it.
+    var studyTab by mutableIntStateOf(0)
+    var studySubject by mutableStateOf("")
+    var studyLabel by mutableStateOf("")
+    var studyPanelHidden by mutableStateOf(false)
+    var labelsOpen by mutableStateOf(false)
+    /** The pins waiting for you to choose where their PDF goes. */
+    var pendingExport: List<Pin> = emptyList()
+
+    fun exportPins(target: Uri) {
+        val pins = pendingExport
+        pendingExport = emptyList()
+        if (pins.isEmpty()) return
+        val lectures = study.lectures
+        val labels = study.labels.associateBy { it.id }
+        viewModelScope.launch {
+            val done = withContext(Dispatchers.IO) {
+                runCatching {
+                    getApplication<Application>().contentResolver.openOutputStream(target)!!.use { out ->
+                        PdfExport.write(out, StudyLogic.organise(pins, lectures), labels) { study.imageFile(it) }
+                    }
+                }.isSuccess
+            }
+            showMessage(if (done) "PDF saved (${pins.size} pins)" else "Could not save the PDF")
+        }
+    }
+
     /** The video open on the Study page. */
     var openLecture by mutableStateOf<Long?>(null)
     /** The "add lectures" window is open, with these videos already ticked. */
@@ -739,20 +785,124 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     var revision by mutableStateOf<List<Long>?>(null)
     var revisionIndex by mutableIntStateOf(0)
     /** A button outside the player asks it to make a pin (it owns the picture). */
-    var pinWanted by mutableStateOf(false)
+    var pinWanted by mutableStateOf<String?>(null)
     /** The pin being made or edited. */
     var pinDraft by mutableStateOf<PinDraft?>(null)
         private set
 
     fun videoById(id: Long): VideoItem? =
-        videos.firstOrNull { it.id == id } ?: player.current?.takeIf { it.id == id }
+        videos.firstOrNull { it.id == id } ?: player.current?.takeIf { it.id == id } ?: studyVideo(id)
 
-    fun startPin(frame: Bitmap?) {
-        val video = player.current ?: return
+    /** A lecture or pin whose file is on another device: a local copy if there is one, else a stream. */
+    private fun studyVideo(id: Long): VideoItem? {
+        val lecture = study.lectureOf(id)
+        val pin = if (lecture == null) study.pins.firstOrNull { it.videoId == id } else null
+        val owner = lecture?.owner ?: pin?.owner ?: return null
+        if (owner == settings.uid) return null
+        val mediaId = lecture?.mediaId ?: pin?.mediaId ?: return null
+        val title = lecture?.title ?: pin?.videoTitle.orEmpty()
+        if (lecture != null && lecture.sizeBytes > 0L) {
+            videos.firstOrNull {
+                it.sizeBytes == lecture.sizeBytes && kotlin.math.abs(it.durationMs - lecture.durationMs) < 1_500L
+            }?.let { return it.copy(id = id) }
+        }
+        val peer = studySync.peerFor(owner) ?: return null
+        val url = Uri.parse("http://${peer.address}/media/v$mediaId?t=${peer.token}")
+        return VideoItem(id, url, title, "Streaming", lecture?.durationMs ?: 0L, lecture?.sizeBytes ?: 0L, 0L)
+    }
+
+    /** Which device has this video, and its id there. */
+    private fun sourceOf(video: VideoItem): Pair<String, Long> {
+        study.lectureOf(video.id)?.let { return it.owner to it.mediaId }
+        if (video.uri.scheme == "http") {
+            val uid = studySync.uidAt(video.uri.encodedAuthority.orEmpty())
+            val mediaId = video.uri.lastPathSegment?.drop(1)?.toLongOrNull()
+            if (uid != null && mediaId != null) return uid to mediaId
+        }
+        return settings.uid to video.id
+    }
+
+    /** Adds library videos to Study under a subject and chapter. */
+    fun addToStudy(picked: List<VideoItem>, subject: String, chapter: String) {
+        val records = picked.map {
+            val (owner, mediaId) = sourceOf(it)
+            Lecture(
+                it.id, it.title, subject, 0L, owner, mediaId,
+                durationMs = it.durationMs, sizeBytes = it.sizeBytes,
+            )
+        }
+        study.addLectures(records, subject, chapter)
+        showMessage("Added to Study")
+    }
+
+    /** Lecture whose subject and chapter are being changed. */
+    var placeTarget by mutableStateOf<Long?>(null)
+
+    fun syncStudyNow() {
+        viewModelScope.launch {
+            if (studySync.running) return@launch
+            showMessage(
+                when {
+                    stream.saved.isEmpty() && Hosting.running -> "The paired device syncs by itself while it is open"
+                    stream.saved.isEmpty() -> "Pair a device in the Stream tab first"
+                    studySync.syncNow() -> "Synced with ${studySync.lastPeer}"
+                    else -> "No device answered. Is hosting on there?"
+                },
+            )
+        }
+    }
+
+    private fun newPin(label: String, at: Long): Pin? {
+        val video = player.current ?: return null
+        val (owner, mediaId) = sourceOf(video)
+        return Pin(0L, video.id, video.title, at, "", label = label, owner = owner, mediaId = mediaId)
+    }
+
+    /** The small floating box for a quick pin. */
+    var quickPin by mutableStateOf<PinDraft?>(null)
+        private set
+
+    fun startPin(frame: Bitmap?, label: String = "") {
+        if (quickPin != null) return
         val resume = player.isPlaying
-        val at = player.exo.currentPosition
+        val pin = newPin(label, player.exo.currentPosition) ?: return
         player.pause()
-        pinDraft = PinDraft(Pin(0L, video.id, video.title, at, ""), frame, resume)
+        quickPin = PinDraft(pin, frame, resume)
+    }
+
+    fun saveQuickPin(label: String, text: String) {
+        val draft = quickPin ?: return
+        val clean = text.trim()
+        val title = clean.lineSequence().firstOrNull().orEmpty().take(80)
+        val labelName = study.labelOf(label)?.name
+        study.save(
+            draft.pin.copy(
+                label = label,
+                name = title.ifEmpty { "${labelName ?: "Pin"} at ${Format.time(draft.pin.positionMs)}" },
+                note = if (clean == title) "" else clean,
+            ),
+            draft.frame,
+        )
+        quickPin = null
+        resume(draft)
+        showMessage("Pinned")
+    }
+
+    /** From the floating box to the full editor, to draw on the frame. */
+    fun expandQuickPin(label: String, text: String) {
+        val draft = quickPin ?: return
+        quickPin = null
+        pinDraft = PinDraft(draft.pin.copy(label = label, note = text), draft.frame, draft.resume)
+    }
+
+    fun closeQuickPin() {
+        val draft = quickPin ?: return
+        quickPin = null
+        resume(draft)
+    }
+
+    private fun resume(draft: PinDraft) {
+        if (draft.resume && player.current?.id == draft.pin.videoId) player.exo.play()
     }
 
     fun editPin(pin: Pin) {
@@ -761,7 +911,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         pinDraft = PinDraft(pin, null, resume)
     }
 
-    fun finishPin(name: String, note: String, strokes: List<DrawStroke>) {
+    fun finishPin(name: String, note: String, strokes: List<DrawStroke>, label: String) {
         val draft = pinDraft ?: return
         val pin = draft.pin
         study.save(
@@ -769,6 +919,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
                 name = name.trim().ifEmpty { "Pin at ${Format.time(pin.positionMs)}" },
                 note = note.trim(),
                 strokes = strokes,
+                label = label,
             ),
             draft.frame,
         )
@@ -779,14 +930,18 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     fun closePin() {
         val draft = pinDraft ?: return
         pinDraft = null
-        if (draft.resume && player.current?.id == draft.pin.videoId) player.exo.play()
+        resume(draft)
     }
 
     /** Opens a video on the Study page, at [atMs] when given. */
     fun showLecture(videoId: Long, atMs: Long? = null) {
         val video = videoById(videoId)
         if (video == null) {
-            showMessage("That file is not in the library any more")
+            val away = study.lectureOf(videoId)?.owner?.let { it != settings.uid } == true
+            showMessage(
+                if (away) "Pair with the device that has this file, with hosting on there"
+                else "That file is not in the library any more",
+            )
             return
         }
         destination = Destination.Study
@@ -980,6 +1135,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     // ---- lifecycle --------------------------------------------------------------------------
     /** Music always carries on; video does only if the user allows it. */
     fun onAppStopped() {
+        appVisible = false
         if (!settings.backgroundPlay && !inPip) {
             player.pause()
         } else {
@@ -991,6 +1147,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onAppStarted() {
+        appVisible = true
         player.setPictureHidden(false)
     }
 

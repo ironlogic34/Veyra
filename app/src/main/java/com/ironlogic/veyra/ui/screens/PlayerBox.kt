@@ -71,6 +71,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -295,15 +296,16 @@ fun VideoPlayerBox(
     }
 
     /** Pins this moment, with the frame to draw on when there is one. */
-    fun pin() {
+    fun pin(label: String) {
         ui.panel = null
-        vm.startPin(if (player.audioOnly) null else grab()?.let { Thumbnails.shrink(it, 1600) })
+        vm.startPin(if (player.audioOnly) null else grab()?.let { Thumbnails.shrink(it, 1600) }, label)
     }
+    fun pin() = pin("")
 
     LaunchedEffect(vm.pinWanted) {
-        if (vm.pinWanted) {
-            vm.pinWanted = false
-            pin()
+        vm.pinWanted?.let {
+            vm.pinWanted = null
+            pin(it)
         }
     }
 
@@ -382,304 +384,308 @@ fun VideoPlayerBox(
         val narrow = maxWidth < 520.dp
         val portrait = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
 
-        GestureLayer(vm, ui, sys)
+        // Rebuild everything over the picture after the screen turns. Without this some buttons
+        // could stay missing until the player was opened again.
+        key(LocalConfiguration.current.orientation) {
+            GestureLayer(vm, ui, sys)
 
-        if (player.current == null) {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                VeyraLogo(Modifier.size(56.dp))
-                Spacer(Modifier.height(12.dp))
-                Text("Pick a video to start", color = VeyraColors.TextSecondary, fontSize = 14.sp)
-            }
-        }
-
-        player.error?.let { message ->
-            Text(
-                text = message,
-                color = VeyraColors.Pink,
-                fontSize = 13.sp,
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-            )
-        }
-
-        // ---- top bar: back + title on the left, settings on the right ----
-        val tool = if (narrow) 40.dp else 48.dp
-        val tools: @Composable () -> Unit = {
-            if (player.current != null) {
-                if (!tablet && showTop) {
-                    PlayerButton(
-                        icon = VIcon.Rotate,
-                        size = tool,
-                        onClick = {
-                            vm.turnOverride = !portrait
-                            ui.poke()
-                        },
-                    )
-                }
-                PlayerButton(
-                    icon = VIcon.Music,
-                    size = tool,
-                    active = player.audioOnly,
-                    onClick = {
-                        player.switchAudioOnly(!player.audioOnly)
-                        ui.flash(VIcon.Music, if (player.audioOnly) "Audio only" else "Video on")
-                        ui.poke()
-                    },
-                )
-                PlayerButton(
-                    icon = VIcon.Tag,
-                    size = tool,
-                    active = player.current?.tags?.isNotEmpty() == true,
-                    onClick = { vm.tagTarget = player.current },
-                )
-                PlayerButton(icon = VIcon.Bookmark, size = tool, onClick = ::pin)
-            }
-        }
-        AnimatedVisibility(
-            visible = controlsOn || (player.current == null && onBack != null),
-            enter = fadeIn(Motion.effects()) + slideInVertically(Motion.spatial()) { -it / 3 },
-            exit = fadeOut(Motion.effects()) + slideOutVertically(Motion.effects()) { -it / 3 },
-            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                    .then(insets)
-                    .padding(horizontal = if (wide) 20.dp else 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (narrow) 6.dp else 10.dp),
+            if (player.current == null) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (showTop) {
+                    VeyraLogo(Modifier.size(56.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text("Pick a video to start", color = VeyraColors.TextSecondary, fontSize = 14.sp)
+                }
+            }
+
+            player.error?.let { message ->
+                Text(
+                    text = message,
+                    color = VeyraColors.Pink,
+                    fontSize = 13.sp,
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                )
+            }
+
+            // ---- top bar: back + title on the left, settings on the right ----
+            val tool = if (narrow) 40.dp else 48.dp
+            val tools: @Composable () -> Unit = {
+                if (player.current != null) {
+                    if (!tablet && showTop) {
                         PlayerButton(
-                            icon = VIcon.Back,
+                            icon = VIcon.Rotate,
                             size = tool,
                             onClick = {
-                                player.pause()
-                                if (fullscreen) onToggleFullscreen() else onBack?.invoke()
+                                vm.turnOverride = !portrait
+                                ui.poke()
                             },
                         )
                     }
-                    Text(
-                        text = player.current?.title.orEmpty(),
-                        color = Color.White,
-                        fontSize = if (wide) 18.sp else 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                    PlayerButton(
+                        icon = VIcon.Music,
+                        size = tool,
+                        active = player.audioOnly,
+                        onClick = {
+                            player.switchAudioOnly(!player.audioOnly)
+                            ui.flash(VIcon.Music, if (player.audioOnly) "Audio only" else "Video on")
+                            ui.poke()
+                        },
                     )
-                    if (small) {
-                        if (player.current != null) PlayerButton(icon = VIcon.Bookmark, size = tool, onClick = ::pin)
-                    } else if (!narrow) {
-                        tools()
-                    }
-                    // The embedded frames can expand; fullscreen can collapse.
-                    if ((tablet && (onBack == null || fullscreen)) || expandable) {
-                        PlayerButton(
-                            icon = if (fullscreen) VIcon.Close else VIcon.Expand,
-                            size = tool,
-                            onClick = onToggleFullscreen,
-                        )
-                    }
-                    if (!small) PlayerButton(icon = VIcon.Settings, size = tool, onClick = { ui.open(PanelSection.All) })
-                }
-                // A narrow screen has no room beside the title, so the tools get their own line.
-                if (narrow && !small) {
-                    Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp)) { tools() }
+                    PlayerButton(
+                        icon = VIcon.Tag,
+                        size = tool,
+                        active = player.current?.tags?.isNotEmpty() == true,
+                        onClick = { vm.tagTarget = player.current },
+                    )
+                    PlayerButton(icon = VIcon.Bookmark, size = tool, onClick = ::pin)
                 }
             }
-        }
+            AnimatedVisibility(
+                visible = controlsOn || (player.current == null && onBack != null),
+                enter = fadeIn(Motion.effects()) + slideInVertically(Motion.spatial()) { -it / 3 },
+                exit = fadeOut(Motion.effects()) + slideOutVertically(Motion.effects()) { -it / 3 },
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
+                        .then(insets)
+                        .padding(horizontal = if (wide) 20.dp else 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (narrow) 6.dp else 10.dp),
+                    ) {
+                        if (showTop) {
+                            PlayerButton(
+                                icon = VIcon.Back,
+                                size = tool,
+                                onClick = {
+                                    player.pause()
+                                    if (fullscreen) onToggleFullscreen() else onBack?.invoke()
+                                },
+                            )
+                        }
+                        Text(
+                            text = player.current?.title.orEmpty(),
+                            color = Color.White,
+                            fontSize = if (wide) 18.sp else 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (small) {
+                            if (player.current != null) PlayerButton(icon = VIcon.Bookmark, size = tool, onClick = ::pin)
+                        } else if (!narrow) {
+                            tools()
+                        }
+                        // The embedded frames can expand; fullscreen can collapse.
+                        if ((tablet && (onBack == null || fullscreen)) || expandable) {
+                            PlayerButton(
+                                icon = if (fullscreen) VIcon.Close else VIcon.Expand,
+                                size = tool,
+                                onClick = onToggleFullscreen,
+                            )
+                        }
+                        if (!small) PlayerButton(icon = VIcon.Settings, size = tool, onClick = { ui.open(PanelSection.All) })
+                    }
+                    // A narrow screen has no room beside the title, so the tools get their own line.
+                    if (narrow && !small) {
+                        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp)) { tools() }
+                    }
+                }
+            }
 
-        // ---- compact layout: transport buttons in the middle of the screen ----
-        if (!wide) {
+            // ---- compact layout: transport buttons in the middle of the screen ----
+            if (!wide) {
+                AnimatedVisibility(
+                    visible = controlsOn,
+                    enter = fadeIn(Motion.effects()) + scaleIn(Motion.spatial(), initialScale = 0.9f),
+                    exit = fadeOut(Motion.effects()) + scaleOut(Motion.effects(), targetScale = 0.95f),
+                    modifier = Modifier.align(Alignment.Center),
+                ) {
+                    TransportRow(vm, ui, large = false, spacing = if (maxWidth < 420.dp) 6.dp else 24.dp)
+                }
+            }
+
+            // ---- bottom: timeline and quick icons ----
             AnimatedVisibility(
                 visible = controlsOn,
-                enter = fadeIn(Motion.effects()) + scaleIn(Motion.spatial(), initialScale = 0.9f),
-                exit = fadeOut(Motion.effects()) + scaleOut(Motion.effects(), targetScale = 0.95f),
-                modifier = Modifier.align(Alignment.Center),
+                enter = fadeIn(Motion.effects()) + slideInVertically(Motion.spatial()) { it / 3 },
+                exit = fadeOut(Motion.effects()) + slideOutVertically(Motion.effects()) { it / 3 },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             ) {
-                TransportRow(vm, ui, large = false, spacing = if (maxWidth < 420.dp) 6.dp else 24.dp)
-            }
-        }
-
-        // ---- bottom: timeline and quick icons ----
-        AnimatedVisibility(
-            visible = controlsOn,
-            enter = fadeIn(Motion.effects()) + slideInVertically(Motion.spatial()) { it / 3 },
-            exit = fadeOut(Motion.effects()) + slideOutVertically(Motion.effects()) { it / 3 },
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
-                    .then(insets)
-                    .padding(horizontal = if (wide) 28.dp else 12.dp, vertical = if (wide) 14.dp else 4.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
+                        .then(insets)
+                        .padding(horizontal = if (wide) 28.dp else 12.dp, vertical = if (wide) 14.dp else 4.dp),
                 ) {
-                    Text(Format.time(ui.scrubMs ?: player.positionMs), color = Color.White, fontSize = 12.sp)
-                    SeekBar(
-                        positionMs = player.positionMs,
-                        durationMs = player.durationMs,
-                        bufferedMs = player.bufferedMs,
-                        onSeek = { player.seekTo(it); ui.poke() },
-                        modifier = Modifier.weight(1f),
-                        onDragPosition = { ui.scrubMs = it },
-                        marks = player.current?.let { v -> vm.study.pinsOf(v.id).map { it.positionMs } }.orEmpty(),
-                    )
-                    Text(Format.time(player.durationMs), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
-                }
-                if (wide) {
-                    Box(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                        QuickLeft(vm, ui, Modifier.align(Alignment.CenterStart))
-                        TransportRow(vm, ui, large = true, spacing = 20.dp, Modifier.align(Alignment.Center))
-                        QuickRight(vm, ui, ::lock, Modifier.align(Alignment.CenterEnd))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(Format.time(ui.scrubMs ?: player.positionMs), color = Color.White, fontSize = 12.sp)
+                        SeekBar(
+                            positionMs = player.positionMs,
+                            durationMs = player.durationMs,
+                            bufferedMs = player.bufferedMs,
+                            onSeek = { player.seekTo(it); ui.poke() },
+                            modifier = Modifier.weight(1f),
+                            onDragPosition = { ui.scrubMs = it },
+                            marks = player.current?.let { v -> vm.study.pinsOf(v.id).map { it.positionMs } }.orEmpty(),
+                        )
+                        Text(Format.time(player.durationMs), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
                     }
-                } else if (!small) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        QuickLeft(vm, ui)
-                        QuickRight(vm, ui, ::lock)
-                    }
-                }
-            }
-        }
-
-        // ---- zoom reset and frame preview while seeking ----
-        if (ui.zoom > 1.01f && controlsOn) {
-            VeyraChip(
-                label = "Reset zoom (${(ui.zoom * 10).roundToInt() / 10f}x)",
-                onClick = { ui.resetZoom() },
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = if (narrow) 112.dp else 64.dp),
-            )
-        }
-        val scrub = ui.scrubMs
-        val playing = player.current
-        if (scrub != null && playing != null && playing.uri.scheme != "http") {
-            SeekPreview(playing.uri, scrub, Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp))
-        }
-
-        // ---- indicators ----
-        ui.indicator?.let { indicator ->
-            val align = when (indicator.side) {
-                IndicatorSide.Top -> Alignment.TopCenter
-                IndicatorSide.Left -> Alignment.CenterStart
-                IndicatorSide.Right -> Alignment.CenterEnd
-            }
-            IndicatorView(
-                indicator,
-                Modifier.align(align).padding(horizontal = 32.dp, vertical = 64.dp),
-            )
-        }
-        if (player.boosting) {
-            IndicatorView(
-                Indicator(VIcon.Speed, "2x", null, IndicatorSide.Top, 0),
-                Modifier.align(Alignment.TopCenter).padding(top = 24.dp),
-            )
-        }
-
-        // ---- lock mode: only the unlock button ----
-        AnimatedVisibility(
-            visible = vm.playerLocked && ui.unlockHint,
-            enter = fadeIn(Motion.effects()) + scaleIn(Motion.spatial(), initialScale = 0.8f),
-            exit = fadeOut(Motion.effects()),
-            modifier = Modifier.align(Alignment.CenterStart).then(insets).padding(20.dp),
-        ) {
-            PlayerButton(
-                icon = VIcon.Unlock,
-                size = 60.dp,
-                iconSize = 28.dp,
-                onClick = {
-                    vm.playerLocked = false
-                    ui.unlockHint = false
-                    ui.controlsVisible = true
-                    ui.poke()
-                    ui.flash(VIcon.Unlock, "Unlocked")
-                },
-            )
-        }
-
-        // ---- related videos: a small handle on the right edge, about 8% wide ----
-        if (controlsOn && !ui.drawerOpen && vm.relatedTo(player.current).isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(maxWidth * 0.08f)
-                    .fillMaxHeight(0.34f)
-                    .pointerInput(Unit) { detectTapGestures { ui.drawerOpen = true } }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures { change, amount ->
-                            change.consume()
-                            if (amount < -4f) ui.drawerOpen = true
+                    if (wide) {
+                        Box(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                            QuickLeft(vm, ui, Modifier.align(Alignment.CenterStart))
+                            TransportRow(vm, ui, large = true, spacing = 20.dp, Modifier.align(Alignment.Center))
+                            QuickRight(vm, ui, ::lock, Modifier.align(Alignment.CenterEnd))
                         }
-                    },
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Box(
-                    Modifier
-                        .padding(end = 4.dp)
-                        .width(5.dp)
-                        .height(56.dp)
-                        .background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp)),
+                    } else if (!small) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            QuickLeft(vm, ui)
+                            QuickRight(vm, ui, ::lock)
+                        }
+                    }
+                }
+            }
+
+            // ---- zoom reset and frame preview while seeking ----
+            if (ui.zoom > 1.01f && controlsOn) {
+                VeyraChip(
+                    label = "Reset zoom (${(ui.zoom * 10).roundToInt() / 10f}x)",
+                    onClick = { ui.resetZoom() },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = if (narrow) 112.dp else 64.dp),
                 )
             }
-        }
-        if (ui.drawerOpen) {
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { ui.drawerOpen = false } })
-        }
-        val drawerWidth: Dp = (maxWidth * 0.4f).coerceIn(260.dp, 360.dp)
-        AnimatedVisibility(
-            visible = ui.drawerOpen,
-            enter = fadeIn(Motion.effects()) + slideInHorizontally(Motion.spatial()) { it },
-            exit = fadeOut(Motion.effects()) + slideOutHorizontally(Motion.effects()) { it },
-            modifier = Modifier.align(Alignment.CenterEnd),
-        ) {
-            RelatedDrawer(
-                vm = vm,
-                onClose = { ui.drawerOpen = false },
-                modifier = Modifier.width(drawerWidth).fillMaxHeight().padding(8.dp),
-            )
-        }
+            val scrub = ui.scrubMs
+            val playing = player.current
+            if (scrub != null && playing != null && playing.uri.scheme != "http") {
+                SeekPreview(playing.uri, scrub, Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp))
+            }
 
-        // ---- menu (gear and quick icons) ----
-        AnimatedVisibility(
-            visible = ui.panel != null,
-            enter = fadeIn(Motion.effects()) + if (tablet) {
-                scaleIn(Motion.spatial(), initialScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f))
-            } else {
-                slideInVertically(Motion.spatial()) { it / 4 }
-            },
-            exit = fadeOut(Motion.effects()) + if (tablet) {
-                scaleOut(Motion.effects(), targetScale = 0.95f, transformOrigin = TransformOrigin(1f, 0f))
-            } else {
-                slideOutVertically(Motion.effects()) { it / 4 }
-            },
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            PlayerMenu(
-                vm = vm,
-                section = ui.panel ?: ui.lastPanel,
-                tablet = tablet,
-                onSection = { ui.open(it) },
-                onClose = { ui.panel = null; ui.poke() },
-                onLock = ::lock,
-                onScreenshot = ::screenshot,
-                onPinNow = ::pin,
-                onPip = {
-                    ui.panel = null
-                    if (!enterPip(context, player)) vm.showMessage("Picture in picture is not available")
+            // ---- indicators ----
+            ui.indicator?.let { indicator ->
+                val align = when (indicator.side) {
+                    IndicatorSide.Top -> Alignment.TopCenter
+                    IndicatorSide.Left -> Alignment.CenterStart
+                    IndicatorSide.Right -> Alignment.CenterEnd
+                }
+                IndicatorView(
+                    indicator,
+                    Modifier.align(align).padding(horizontal = 32.dp, vertical = 64.dp),
+                )
+            }
+            if (player.boosting) {
+                IndicatorView(
+                    Indicator(VIcon.Speed, "2x", null, IndicatorSide.Top, 0),
+                    Modifier.align(Alignment.TopCenter).padding(top = 24.dp),
+                )
+            }
+
+            // ---- lock mode: only the unlock button ----
+            AnimatedVisibility(
+                visible = vm.playerLocked && ui.unlockHint,
+                enter = fadeIn(Motion.effects()) + scaleIn(Motion.spatial(), initialScale = 0.8f),
+                exit = fadeOut(Motion.effects()),
+                modifier = Modifier.align(Alignment.CenterStart).then(insets).padding(20.dp),
+            ) {
+                PlayerButton(
+                    icon = VIcon.Unlock,
+                    size = 60.dp,
+                    iconSize = 28.dp,
+                    onClick = {
+                        vm.playerLocked = false
+                        ui.unlockHint = false
+                        ui.controlsVisible = true
+                        ui.poke()
+                        ui.flash(VIcon.Unlock, "Unlocked")
+                    },
+                )
+            }
+
+            // ---- related videos: a small handle on the right edge, about 8% wide ----
+            if (controlsOn && !ui.drawerOpen && vm.relatedTo(player.current).isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(maxWidth * 0.08f)
+                        .fillMaxHeight(0.34f)
+                        .pointerInput(Unit) { detectTapGestures { ui.drawerOpen = true } }
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures { change, amount ->
+                                change.consume()
+                                if (amount < -4f) ui.drawerOpen = true
+                            }
+                        },
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Box(
+                        Modifier
+                            .padding(end = 4.dp)
+                            .width(5.dp)
+                            .height(56.dp)
+                            .background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp)),
+                    )
+                }
+            }
+            if (ui.drawerOpen) {
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { ui.drawerOpen = false } })
+            }
+            val drawerWidth: Dp = (maxWidth * 0.4f).coerceIn(260.dp, 360.dp)
+            AnimatedVisibility(
+                visible = ui.drawerOpen,
+                enter = fadeIn(Motion.effects()) + slideInHorizontally(Motion.spatial()) { it },
+                exit = fadeOut(Motion.effects()) + slideOutHorizontally(Motion.effects()) { it },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            ) {
+                RelatedDrawer(
+                    vm = vm,
+                    onClose = { ui.drawerOpen = false },
+                    modifier = Modifier.width(drawerWidth).fillMaxHeight().padding(8.dp),
+                )
+            }
+
+            // ---- menu (gear and quick icons) ----
+            AnimatedVisibility(
+                visible = ui.panel != null,
+                enter = fadeIn(Motion.effects()) + if (tablet) {
+                    scaleIn(Motion.spatial(), initialScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f))
+                } else {
+                    slideInVertically(Motion.spatial()) { it / 4 }
                 },
-                onFlash = { icon, text -> ui.flash(icon, text) },
-            )
+                exit = fadeOut(Motion.effects()) + if (tablet) {
+                    scaleOut(Motion.effects(), targetScale = 0.95f, transformOrigin = TransformOrigin(1f, 0f))
+                } else {
+                    slideOutVertically(Motion.effects()) { it / 4 }
+                },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                PlayerMenu(
+                    vm = vm,
+                    section = ui.panel ?: ui.lastPanel,
+                    tablet = tablet,
+                    onSection = { ui.open(it) },
+                    onClose = { ui.panel = null; ui.poke() },
+                    onLock = ::lock,
+                    onScreenshot = ::screenshot,
+                    onPinNow = ::pin,
+                    onPip = {
+                        ui.panel = null
+                        if (!enterPip(context, player)) vm.showMessage("Picture in picture is not available")
+                    },
+                    onFlash = { icon, text -> ui.flash(icon, text) },
+                )
+            }
         }
     }
 }

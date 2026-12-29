@@ -238,6 +238,11 @@ class DetailsStore(context: Context) {
         )
     }
 
+    /** Local files you have marked as private. */
+    fun privateIds(): Set<Long> = prefs.all.entries
+        .filter { it.key.startsWith("private_") && it.value == true }
+        .mapNotNullTo(HashSet()) { it.key.removePrefix("private_").toLongOrNull() }
+
     fun saveTags(id: Long, tags: List<String>) {
         prefs.edit().putString("tags_$id", tags.joinToString(",")).apply()
     }
@@ -279,6 +284,7 @@ class WatchStats(context: Context) {
     }
 
     fun flush() {
+        flushStudy()
         if (pendingMs <= 0L && pendingListenMs <= 0L) return
         val today = LocalDate.now()
         prefs.edit()
@@ -287,6 +293,42 @@ class WatchStats(context: Context) {
             .apply()
         pendingMs = 0L
         pendingListenMs = 0L
+    }
+
+    // ---- study time, per subject ----
+    private val pendingStudy = HashMap<String, Long>()
+
+    fun addStudy(subject: String, ms: Long) {
+        if (ms > 0) pendingStudy[subject] = (pendingStudy[subject] ?: 0L) + ms
+    }
+
+    /** Epoch day -> subject -> time spent playing its lectures, including time not yet saved. */
+    fun studyDays(): Map<Long, Map<String, Long>> {
+        val days = HashMap<Long, HashMap<String, Long>>()
+        fun put(day: Long, subject: String, ms: Long) {
+            val bySubject = days.getOrPut(day) { HashMap() }
+            bySubject[subject] = (bySubject[subject] ?: 0L) + ms
+        }
+        prefs.all.forEach { (key, value) ->
+            if (!key.startsWith("s_") || value !is Long) return@forEach
+            val day = key.substring(2).substringBefore('|').toLongOrNull() ?: return@forEach
+            put(day, key.substringAfter('|'), value)
+        }
+        val today = LocalDate.now().toEpochDay()
+        pendingStudy.forEach { (subject, ms) -> put(today, subject, ms) }
+        return days
+    }
+
+    private fun flushStudy() {
+        if (pendingStudy.isEmpty()) return
+        val today = LocalDate.now().toEpochDay()
+        val edit = prefs.edit()
+        pendingStudy.forEach { (subject, ms) ->
+            val key = "s_$today|$subject"
+            edit.putLong(key, prefs.getLong(key, 0L) + ms)
+        }
+        edit.apply()
+        pendingStudy.clear()
     }
 
     /** The last seven days, oldest first, including time not yet flushed. */

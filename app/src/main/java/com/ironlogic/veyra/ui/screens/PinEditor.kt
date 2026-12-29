@@ -76,7 +76,7 @@ private val PenSizes = listOf("Fine" to 0.003f, "Medium" to 0.006f, "Thick" to 0
 /** The saved frame of a pin, scaled down to about [edge] pixels. Null while loading or if none. */
 @Composable
 internal fun rememberPinImage(vm: VeyraViewModel, pin: Pin, edge: Int): ImageBitmap? {
-    val image by produceState<ImageBitmap?>(null, pin.id, pin.image, edge) {
+    val image by produceState<ImageBitmap?>(null, pin.id, pin.image, edge, vm.study.imagesArrived) {
         val file = vm.study.imageFile(pin)
         value = if (file == null) null else withContext(Dispatchers.IO) {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -136,6 +136,7 @@ private fun PinEditorBody(vm: VeyraViewModel, draft: PinDraft) {
     val fresh = remember(draft) { draft.frame?.asImageBitmap() }
     val image = fresh ?: saved
     var name by remember { mutableStateOf(draft.pin.name) }
+    var label by remember { mutableStateOf(draft.pin.label) }
     var note by remember { mutableStateOf(draft.pin.note) }
     var strokes by remember { mutableStateOf(draft.pin.strokes) }
     var history by remember { mutableStateOf(emptyList<List<DrawStroke>>()) }
@@ -237,10 +238,17 @@ private fun PinEditorBody(vm: VeyraViewModel, draft: PinDraft) {
                 strokes = emptyList()
             }, enabled = strokes.isNotEmpty())
         }
+        ChipRow {
+            vm.study.labels.forEach { option ->
+                LabelChip(option, selected = label == option.id) {
+                    label = if (label == option.id) "" else option.id
+                }
+            }
+        }
         Field("Name", name, { name = it.take(80) })
         Field("Note", note, { note = it.take(2000) }, lines = 3)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            VeyraChip("Save pin", { vm.finishPin(name, note, strokes) }, selected = true, icon = VIcon.Check)
+            VeyraChip("Save pin", { vm.finishPin(name, note, strokes, label) }, selected = true, icon = VIcon.Check)
             VeyraChip("Cancel", { vm.closePin() }, icon = VIcon.Close)
         }
     }

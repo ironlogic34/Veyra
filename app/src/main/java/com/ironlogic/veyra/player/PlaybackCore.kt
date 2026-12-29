@@ -15,8 +15,10 @@ import com.ironlogic.veyra.data.AppSettings
 import com.ironlogic.veyra.data.MusicStore
 import com.ironlogic.veyra.data.NotesStore
 import com.ironlogic.veyra.data.ProgressStore
+import com.ironlogic.veyra.data.StudyStore
 import com.ironlogic.veyra.data.WatchStats
 import com.ironlogic.veyra.stream.StreamHub
+import com.ironlogic.veyra.stream.StudySync
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -31,10 +33,12 @@ class PlaybackCore private constructor(context: Context) {
     val stats = WatchStats(context)
     val notes = NotesStore(context)
     val musicStore = MusicStore(context)
+    val study = StudyStore(context, settings.uid)
 
     val video = VeyraPlayer(context, progress, stats)
     val music = MusicPlayer(context, settings, musicStore)
     val stream = StreamHub(context, this)
+    val studySync = StudySync(context, this)
 
     /** The player the notification and headset buttons control: whichever started last. */
     var active: ExoPlayer = video.exo
@@ -71,6 +75,10 @@ class PlaybackCore private constructor(context: Context) {
                 music.tick()
                 val now = SystemClock.elapsedRealtime()
                 if (music.isPlaying) stats.addListening((now - lastAt).coerceIn(0L, 1_000L))
+                if (video.isPlaying) {
+                    video.current?.let { playing -> study.lectureOf(playing.id) }
+                        ?.let { stats.addStudy(it.subject, (now - lastAt).coerceIn(0L, 1_000L)) }
+                }
                 lastAt = now
                 if (now - lastFlushAt > 10_000L) {
                     stats.flush()

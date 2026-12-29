@@ -520,7 +520,7 @@ private fun GesturesPage(vm: VeyraViewModel) {
 
 @Composable
 private fun AboutPage() {
-    Card("Veyra : Player", "Version 0.6 (video, music, streaming and study)") {
+    Card("Veyra : Player", "Version 0.7 (video, music, streaming and study)") {
         Text(
             "Your own player: no ads, no accounts, and your files stay on your devices.",
             color = VeyraColors.TextSecondary,

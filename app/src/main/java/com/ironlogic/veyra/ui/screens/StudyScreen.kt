@@ -1,12 +1,14 @@
 package com.ironlogic.veyra.ui.screens
 
 import androidx.activity.compose.BackHandler
+import com.ironlogic.veyra.util.StudyLogic
+import com.ironlogic.veyra.data.DOUBT_LABEL
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -32,7 +35,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,101 +61,360 @@ import com.ironlogic.veyra.ui.theme.VeyraColors
 import com.ironlogic.veyra.util.Format
 import kotlin.math.roundToInt
 
-private val Subjects = listOf("Physics", "Chemistry", "Biology")
-
-/** Lectures, the moments pinned in them, and revising those moments. */
+/**
+ * Lectures, the moments pinned in them, and revising those moments. A tablet shows a big player (or
+ * the dashboard) with a side panel; a phone shows one thing at a time.
+ */
 @Composable
 fun StudyScreen(vm: VeyraViewModel, bottomPadding: Dp, modifier: Modifier = Modifier, wide: Boolean = false) {
-    val open = vm.openLecture
+    // Registered here so that it is still there when the file chooser comes back.
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) {
+        if (it != null) vm.exportPins(it) else vm.pendingExport = emptyList()
+    }
+    val exportPins: (List<Pin>) -> Unit = { pins ->
+        vm.pendingExport = pins
+        vm.pickingFile = true
+        runCatching { export.launch("Veyra notes ${java.time.LocalDate.now()}.pdf") }
+            .onFailure { vm.showMessage("No app here can save a file") }
+    }
     when {
-        open != null -> LecturePage(vm, open, bottomPadding, wide, modifier)
+        wide -> StudyWide(vm, exportPins, modifier)
+        vm.openLecture != null -> LecturePage(vm, vm.openLecture!!, bottomPadding, modifier)
         vm.revision != null -> RevisionPage(vm, bottomPadding, modifier)
-        else -> StudyHome(vm, bottomPadding, modifier)
+        else -> StudyHome(vm, bottomPadding, exportPins, modifier)
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Title, syncing and adding. */
 @Composable
-private fun StudyHome(vm: VeyraViewModel, bottomPadding: Dp, modifier: Modifier) {
-    val study = vm.study
-    var showPins by rememberSaveable { mutableStateOf(false) }
-    var subject by rememberSaveable { mutableStateOf("") }
-    val subjects = study.lectures.map { it.subject }.distinct().sorted()
-    if (subject.isNotEmpty() && subject !in subjects) subject = ""
-    val lectures = study.lectures.filter { subject.isEmpty() || it.subject == subject }.sortedByDescending { it.addedAt }
-    val pins = study.pins.sortedByDescending { it.id }
-    val due = study.due()
-    val lecturePins = study.pins.filter { study.isLecture(it.videoId) }
+private fun StudyHeader(vm: VeyraViewModel, trailing: @Composable () -> Unit = {}) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Study",
+                color = VeyraColors.TextPrimary,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            IconTap(VIcon.Refresh, { vm.syncStudyNow() }, size = 38.dp)
+            VeyraChip("Add", { vm.studyAdd = emptySet() }, selected = true, icon = VIcon.Add)
+            trailing()
+        }
+        Text(syncLine(vm), color = VeyraColors.TextMuted, fontSize = 11.sp)
+    }
+}
 
+private fun syncLine(vm: VeyraViewModel): String {
+    val sync = vm.studySync
+    return when {
+        sync.running -> "Syncing..."
+        sync.lastSyncAt > 0L -> "Synced with ${sync.lastPeer} at " +
+            java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(sync.lastSyncAt))
+        vm.stream.saved.isEmpty() -> "Pair a device in Stream to sync"
+        else -> "Not synced yet. Hosting must be on at the other device."
+    }
+}
+
+// ---- phone ----------------------------------------------------------------------------------------
+
+@Composable
+private fun StudyHome(vm: VeyraViewModel, bottomPadding: Dp, exportPins: (List<Pin>) -> Unit, modifier: Modifier) {
     LazyColumn(
         modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item(key = "title") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Study",
-                    color = VeyraColors.TextPrimary,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                VeyraChip("Add lecture", { vm.studyAdd = emptySet() }, selected = true, icon = VIcon.Add)
+        item(key = "title") { StudyHeader(vm) }
+        item(key = "tabs") {
+            ChipRow {
+                VeyraChip("Lectures ${vm.study.lectures.size}", { vm.studyTab = 0 }, selected = vm.studyTab == 0)
+                VeyraChip("Pins ${vm.study.pins.size}", { vm.studyTab = 1 }, selected = vm.studyTab == 1)
+                VeyraChip("Dashboard", { vm.studyTab = 2 }, selected = vm.studyTab == 2)
             }
         }
-        item(key = "revise") {
-            GlassSurface(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        when {
-                            lecturePins.isEmpty() -> "Revision"
-                            due.isEmpty() -> "Nothing due today"
-                            due.size == 1 -> "1 pin to revise today"
-                            else -> "${due.size} pins to revise today"
-                        },
-                        color = VeyraColors.TextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "Pins from your lectures come back after 1, 3, 7, 14 and 30 days.",
-                        color = VeyraColors.TextMuted,
-                        fontSize = 12.sp,
-                    )
-                    if (lecturePins.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (due.isNotEmpty()) VeyraChip("Revise now", { vm.startRevision(due) }, selected = true)
-                            VeyraChip("Practise all (${lecturePins.size})", { vm.startRevision(lecturePins.shuffled()) })
+        when (vm.studyTab) {
+            0 -> lectureList(vm)
+            1 -> pinList(vm, exportPins)
+            else -> item(key = "dash") { StudyDashboard(vm, twoColumns = false) }
+        }
+    }
+}
+
+// ---- tablet ---------------------------------------------------------------------------------------
+
+@Composable
+private fun StudyWide(vm: VeyraViewModel, exportPins: (List<Pin>) -> Unit, modifier: Modifier) {
+    val open = vm.openLecture
+    val panel = !vm.studyPanelHidden
+    // Opening a lecture brings its own pins and comments to the side.
+    LaunchedEffect(open) { if (open != null) vm.studyTab = 3 }
+    Row(modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            when {
+                open != null -> WideLecture(vm, open)
+                vm.revision != null -> RevisionPage(vm, 12.dp, Modifier)
+                else -> Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Study dashboard", color = VeyraColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    StudyDashboard(vm, twoColumns = true)
+                }
+            }
+        }
+        if (panel) {
+            GlassSurface(Modifier.width(360.dp).fillMaxHeight(), RoundedCornerShape(22.dp)) {
+                LazyColumn(
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    item(key = "title") {
+                        StudyHeader(vm) { IconTap(VIcon.Close, { vm.studyPanelHidden = true }, size = 36.dp) }
+                    }
+                    item(key = "tabs") {
+                        ChipRow {
+                            val here = vm.studyTab == 3 && open != null
+                            if (open != null) VeyraChip("This video", { vm.studyTab = 3 }, selected = here)
+                            VeyraChip("Lectures", { vm.studyTab = 0 }, selected = !here && vm.studyTab != 1)
+                            VeyraChip("Pins", { vm.studyTab = 1 }, selected = vm.studyTab == 1)
                         }
                     }
-                }
-            }
-        }
-        item(key = "tabs") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                VeyraChip("Lectures ${study.lectures.size}", { showPins = false }, selected = !showPins)
-                VeyraChip("All pins ${pins.size}", { showPins = true }, selected = showPins)
-            }
-        }
-        if (showPins) {
-            if (pins.isEmpty()) item(key = "nopins") { Hint("Tap the bookmark on any video to pin a moment.") }
-            items(pins, key = { it.id }) { pin ->
-                PinRow(vm, pin, onOpen = { vm.showLecture(pin.videoId, pin.positionMs) }, showVideo = true)
-            }
-        } else {
-            if (subjects.size > 1) {
-                item(key = "subjects") {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        VeyraChip("Every subject", { subject = "" }, selected = subject.isEmpty())
-                        subjects.forEach { name -> VeyraChip(name, { subject = name }, selected = subject == name) }
+                    when {
+                        vm.studyTab == 1 -> pinList(vm, exportPins)
+                        vm.studyTab == 3 && open != null -> thisVideo(vm, open)
+                        else -> lectureList(vm)
                     }
                 }
             }
-            if (lectures.isEmpty()) item(key = "none") { Hint("No lectures yet. Add videos from your library.") }
-            items(lectures, key = { "l${it.videoId}" }) { LectureRow(vm, it) }
+        } else {
+            GlassSurface(Modifier.width(44.dp).fillMaxHeight(), RoundedCornerShape(22.dp)) {
+                IconTap(VIcon.ListRows, { vm.studyPanelHidden = false }, Modifier.align(Alignment.Center))
+            }
+        }
+    }
+}
+
+/** The big player with one-tap labelled pins under it. */
+@Composable
+private fun WideLecture(vm: VeyraViewModel, id: Long) {
+    val playing = vm.player.current?.id == id
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LectureHeader(vm, id)
+        LecturePlayer(vm, id, Modifier.weight(1f).fillMaxWidth())
+        ChipRow(Modifier.fillMaxWidth()) {
+            Text("Pin as", color = VeyraColors.TextMuted, fontSize = 12.sp)
+            vm.study.labels.forEach { label ->
+                LabelChip(label, selected = false) { if (playing) vm.pinWanted = label.id }
+            }
+            VeyraChip("Pin", { vm.pinWanted = "" }, icon = VIcon.Bookmark, enabled = playing)
+        }
+    }
+}
+
+// ---- lecture page ---------------------------------------------------------------------------------
+
+private fun leaveLecture(vm: VeyraViewModel) {
+    vm.player.pause()
+    vm.openLecture = null
+    if (vm.studyTab == 3) vm.studyTab = 0
+}
+
+@Composable
+private fun LectureHeader(vm: VeyraViewModel, id: Long) {
+    val lecture = vm.study.lectureOf(id)
+    BackHandler { leaveLecture(vm) }
+    // Leaving the page (another tab) pauses; going fullscreen keeps playing.
+    DisposableEffect(id) {
+        onDispose { if (!vm.fullscreen && !vm.inPip) vm.player.pause() }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconTap(VIcon.Back, { leaveLecture(vm) })
+        Column(Modifier.weight(1f)) {
+            Text(
+                vm.videoById(id)?.title ?: lecture?.title ?: "Lecture",
+                color = VeyraColors.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (lecture != null) {
+            VeyraChip(
+                lecture.subject + if (lecture.chapter.isEmpty()) " · set chapter" else " · ${lecture.chapter}",
+                { vm.placeTarget = id },
+                Modifier.widthIn(max = 260.dp),
+                icon = VIcon.Edit,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LecturePlayer(vm: VeyraViewModel, id: Long, size: Modifier) {
+    if (vm.player.current?.id == id) {
+        VideoPlayerBox(
+            vm = vm,
+            fullscreen = false,
+            onToggleFullscreen = { vm.fullscreen = true },
+            modifier = size.clip(RoundedCornerShape(16.dp)),
+            expandable = true,
+        )
+    } else {
+        Box(size, contentAlignment = Alignment.Center) {
+            VeyraChip("Play this lecture", { vm.showLecture(id) }, selected = true, icon = VIcon.Play)
+        }
+    }
+}
+
+@Composable
+private fun LecturePage(vm: VeyraViewModel, id: Long, bottomPadding: Dp, modifier: Modifier) {
+    val playing = vm.player.current?.id == id
+    Column(modifier.fillMaxSize().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LectureHeader(vm, id)
+        LecturePlayer(vm, id, Modifier.fillMaxWidth().padding(horizontal = 8.dp).aspectRatio(16f / 9f))
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "label") {
+                ChipRow {
+                    vm.study.labels.forEach { label ->
+                        LabelChip(label, selected = false) { if (playing) vm.pinWanted = label.id }
+                    }
+                }
+            }
+            thisVideo(vm, id)
+        }
+    }
+}
+
+/** Pins and comments of the video that is open. */
+private fun LazyListScope.thisVideo(vm: VeyraViewModel, id: Long) {
+    item(key = "this:actions") {
+        val playing = vm.player.current?.id == id
+        ChipRow {
+            VeyraChip("Pin this moment", { vm.pinWanted = "" }, selected = true, icon = VIcon.Bookmark, enabled = playing)
+            if (vm.study.isLecture(id)) {
+                VeyraChip("Remove from Study", {
+                    vm.study.removeLecture(id)
+                    leaveLecture(vm)
+                })
+            } else {
+                VeyraChip("Add to Study", { vm.studyAdd = setOf(id) }, icon = VIcon.Book)
+            }
+        }
+    }
+    val pins = vm.study.pinsOf(id)
+    item(key = "this:pins") { SectionTitle("Pins (${pins.size})") }
+    if (pins.isEmpty()) item(key = "this:nopins") { Hint("Pin a moment, give it a label and a note.") }
+    items(pins, key = { "v${it.id}" }) { pin ->
+        PinRow(vm, pin, onOpen = { vm.showLecture(id, pin.positionMs) })
+    }
+    if (vm.player.current?.id != id) return
+    item(key = "this:comments") { SectionTitle("Comments (${vm.comments.size})") }
+    item(key = "this:write") {
+        var draft by remember(id) { mutableStateOf("") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SearchField(draft, { draft = it }, "Comment at this moment", Modifier.weight(1f))
+            VeyraChip("Add", {
+                vm.addComment(draft)
+                draft = ""
+            }, selected = true, enabled = draft.isNotBlank())
+        }
+    }
+    items(vm.comments.size) { index ->
+        val comment = vm.comments.getOrNull(index) ?: return@items
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VeyraChip(Format.time(comment.positionMs), { vm.player.seekTo(comment.positionMs) })
+            Text(comment.text, color = VeyraColors.TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            IconTap(VIcon.Close, { vm.deleteComment(index) }, size = 30.dp)
+        }
+    }
+}
+
+// ---- lists ----------------------------------------------------------------------------------------
+
+/** Lectures under their subject and chapter. */
+private fun LazyListScope.lectureList(vm: VeyraViewModel) {
+    val all = vm.study.lectures
+    val subjects = all.map { it.subject }.distinct().sortedBy { it.lowercase() }
+    val subject = vm.studySubject.takeIf { it in subjects }.orEmpty()
+    if (subjects.size > 1) {
+        item(key = "subjects") {
+            ChipRow {
+                VeyraChip("Every subject", { vm.studySubject = "" }, selected = subject.isEmpty())
+                subjects.forEach { name -> VeyraChip(name, { vm.studySubject = name }, selected = subject == name) }
+            }
+        }
+    }
+    if (all.isEmpty()) item(key = "none") { Hint("No lectures yet. Tap Add to pick videos from your library.") }
+    val groups = all
+        .filter { subject.isEmpty() || it.subject == subject }
+        .groupBy { it.subject to it.chapter }
+        .toList()
+        .sortedWith(
+            compareBy<Pair<Pair<String, String>, List<Lecture>>> { it.first.first.lowercase() }
+                .thenBy { it.first.second.isEmpty() }
+                .thenComparator { a, b -> StudyLogic.natural(a.first.second, b.first.second) },
+        )
+    groups.forEach { (place, lectures) ->
+        item(key = "g:${place.first}/${place.second}") {
+            SectionTitle("${place.first} · ${place.second.ifEmpty { StudyLogic.NO_CHAPTER }}")
+        }
+        items(lectures.sortedBy { it.title.lowercase() }, key = { "l${it.videoId}" }) { LectureRow(vm, it) }
+    }
+}
+
+/** Every pin, organised by subject and chapter, with filters and PDF export. */
+private fun LazyListScope.pinList(vm: VeyraViewModel, exportPins: (List<Pin>) -> Unit) {
+    val lectures = vm.study.lectures
+    val labels = vm.study.labels
+    val groupsAll = StudyLogic.organise(vm.study.pins, lectures)
+    val subjects = groupsAll.map { it.first.first }.distinct()
+    val subject = vm.studySubject.takeIf { it in subjects }.orEmpty()
+    val label = vm.studyLabel.takeIf { id -> labels.any { it.id == id } }.orEmpty()
+    val shown = groupsAll
+        .filter { subject.isEmpty() || it.first.first == subject }
+        .map { (place, pins) -> place to pins.filter { label.isEmpty() || it.label == label } }
+        .filter { it.second.isNotEmpty() }
+
+    item(key = "f:labels") {
+        ChipRow {
+            VeyraChip("All", { vm.studyLabel = "" }, selected = label.isEmpty())
+            labels.forEach { option ->
+                LabelChip(option, selected = label == option.id) {
+                    vm.studyLabel = if (label == option.id) "" else option.id
+                }
+            }
+        }
+    }
+    if (subjects.size > 1) {
+        item(key = "f:subjects") {
+            ChipRow {
+                VeyraChip("Every subject", { vm.studySubject = "" }, selected = subject.isEmpty())
+                subjects.forEach { name -> VeyraChip(name, { vm.studySubject = name }, selected = subject == name) }
+            }
+        }
+    }
+    item(key = "f:tools") {
+        ChipRow {
+            VeyraChip(
+                "Export PDF",
+                { exportPins(shown.flatMap { it.second }) },
+                icon = VIcon.Book,
+                enabled = shown.isNotEmpty(),
+            )
+            VeyraChip("Labels", { vm.labelsOpen = true }, icon = VIcon.Tag)
+        }
+    }
+    if (shown.isEmpty()) item(key = "nopins") { Hint("No pins here. Tap the bookmark on any video to make one.") }
+    shown.forEach { (place, pins) ->
+        item(key = "p:${place.first}/${place.second}") { SectionTitle("${place.first} · ${place.second}") }
+        items(pins, key = { it.id }) { pin ->
+            PinRow(vm, pin, onOpen = { vm.showLecture(pin.videoId, pin.positionMs) }, showVideo = true)
         }
     }
 }
@@ -165,49 +426,60 @@ private fun Hint(text: String) {
 
 @Composable
 private fun LectureRow(vm: VeyraViewModel, lecture: Lecture) {
-    val video = vm.videos.firstOrNull { it.id == lecture.videoId }
+    val video = vm.videoById(lecture.videoId)
+    val local = video != null && video.uri.scheme != "http"
+    val open = vm.openLecture == lecture.videoId
     val shape = RoundedCornerShape(16.dp)
-    GlassSurface(Modifier.fillMaxWidth().veyraTouch(shape) { vm.showLecture(lecture.videoId) }, shape) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (video != null) {
-                Thumbnail(video, Modifier.width(84.dp).height(52.dp).clip(RoundedCornerShape(10.dp)))
-            } else {
-                VIconImage(VIcon.Book, Modifier.size(28.dp), VeyraColors.TextMuted)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .veyraTouch(shape, bounce = false) { vm.showLecture(lecture.videoId) }
+            .background(Color.White.copy(alpha = if (open) 0.14f else 0.06f), shape)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (video != null && local) {
+            Thumbnail(video, Modifier.width(76.dp).height(46.dp).clip(RoundedCornerShape(10.dp)))
+        } else {
+            Box(Modifier.width(76.dp).height(46.dp), contentAlignment = Alignment.Center) {
+                VIconImage(if (video == null) VIcon.Book else VIcon.Stream, Modifier.size(24.dp), VeyraColors.Violet)
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    video?.title ?: lecture.title,
-                    color = VeyraColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val pins = vm.study.pinsOf(lecture.videoId).size
-                Text(
-                    "${lecture.subject} · $pins pins · " +
-                        if (video == null) "file not found" else "${(vm.progressOf(video) * 100).roundToInt()}% watched",
-                    color = VeyraColors.TextMuted,
-                    fontSize = 12.sp,
-                )
-            }
-            if (video == null) IconTap(VIcon.Close, { vm.study.removeLecture(lecture.videoId) }, size = 36.dp)
         }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (local) video!!.title else lecture.title,
+                color = VeyraColors.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val where = when {
+                local -> "${(vm.progressOf(video!!) * 100).roundToInt()}% watched"
+                video != null -> "on ${vm.studySync.peerFor(lecture.owner)?.name ?: "the other device"}"
+                lecture.owner == vm.settings.uid -> "file not found"
+                else -> "on a device not connected here"
+            }
+            Text("${vm.study.pinsOf(lecture.videoId).size} pins · $where", color = VeyraColors.TextMuted, fontSize = 11.sp)
+        }
+        if (video == null) IconTap(VIcon.Close, { vm.study.removeLecture(lecture.videoId) }, size = 34.dp)
     }
 }
 
-/** One pinned moment: its picture, time, name and note, with edit and delete. */
+/** One pinned moment: its picture, label, time, name and note. */
 @Composable
 internal fun PinRow(vm: VeyraViewModel, pin: Pin, onOpen: () -> Unit, showVideo: Boolean = false) {
     var sure by remember(pin.id) { mutableStateOf(false) }
+    val label = vm.study.labelOf(pin.label)
+    val tint = label?.let { Color(it.color) } ?: VeyraColors.Violet
     val shape = RoundedCornerShape(14.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp)
+            .padding(vertical = 2.dp)
             .veyraTouch(shape, bounce = false, onClick = onOpen)
-            .background(Color.White.copy(alpha = 0.06f), shape)
+            .background(tint.copy(alpha = if (label == null) 0.07f else 0.12f), shape)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -215,17 +487,22 @@ internal fun PinRow(vm: VeyraViewModel, pin: Pin, onOpen: () -> Unit, showVideo:
             PinPicture(
                 rememberPinImage(vm, pin, 240),
                 pin.strokes,
-                Modifier.width(76.dp).height(46.dp).clip(RoundedCornerShape(8.dp)),
+                Modifier.width(68.dp).height(42.dp).clip(RoundedCornerShape(8.dp)),
             )
         } else {
-            VIconImage(VIcon.Bookmark, Modifier.size(24.dp), VeyraColors.Violet)
+            VIconImage(VIcon.Bookmark, Modifier.size(24.dp), tint)
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(pin.name, color = VeyraColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                Format.time(pin.positionMs) + if (showVideo) " · ${pin.videoTitle}" else "",
-                color = VeyraColors.Violet,
+                listOfNotNull(
+                    label?.name,
+                    Format.time(pin.positionMs),
+                    if (pin.resolved) "solved" else null,
+                    if (showVideo) pin.videoTitle else null,
+                ).joinToString(" · "),
+                color = tint,
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -234,137 +511,22 @@ internal fun PinRow(vm: VeyraViewModel, pin: Pin, onOpen: () -> Unit, showVideo:
                 Text(pin.note, color = VeyraColors.TextMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        IconTap(VIcon.Edit, { vm.editPin(pin) }, size = 34.dp)
+        if (pin.label == DOUBT_LABEL) {
+            IconTap(
+                VIcon.Check,
+                { vm.study.setResolved(pin.id, !pin.resolved) },
+                size = 32.dp,
+                tint = if (pin.resolved) Color(0xFF34C759) else VeyraColors.TextSecondary,
+            )
+        }
+        IconTap(VIcon.Edit, { vm.editPin(pin) }, size = 32.dp)
         // Deleting takes two taps: the first turns the bin red.
         IconTap(
             VIcon.Delete,
             { if (sure) vm.study.delete(pin) else sure = true },
-            size = 34.dp,
+            size = 32.dp,
             tint = if (sure) VeyraColors.Pink else VeyraColors.TextSecondary,
         )
-    }
-}
-
-@Composable
-private fun LecturePage(vm: VeyraViewModel, id: Long, bottomPadding: Dp, wide: Boolean, modifier: Modifier) {
-    val video = vm.videoById(id)
-    var comments by rememberSaveable(id) { mutableStateOf(false) }
-    var draft by remember(id) { mutableStateOf("") }
-    val leave = {
-        vm.player.pause()
-        vm.openLecture = null
-    }
-    BackHandler { leave() }
-    // Leaving the page (another tab) pauses; going fullscreen keeps playing.
-    DisposableEffect(id) {
-        onDispose { if (!vm.fullscreen && !vm.inPip) vm.player.pause() }
-    }
-    val playing = vm.player.current?.id == id
-    val lecture = vm.study.lectures.firstOrNull { it.videoId == id }
-
-    val header: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconTap(VIcon.Back, leave)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    video?.title ?: lecture?.title ?: "Lecture",
-                    color = VeyraColors.TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (lecture != null) Text(lecture.subject, color = VeyraColors.TextMuted, fontSize = 12.sp)
-            }
-        }
-    }
-    val player: @Composable (Modifier) -> Unit = { size ->
-        if (playing) {
-            VideoPlayerBox(
-                vm = vm,
-                fullscreen = false,
-                onToggleFullscreen = { vm.fullscreen = true },
-                modifier = size.clip(RoundedCornerShape(16.dp)),
-                expandable = true,
-            )
-        } else {
-            Box(size, contentAlignment = Alignment.Center) {
-                VeyraChip("Play this lecture", { vm.showLecture(id) }, selected = true, icon = VIcon.Play)
-            }
-        }
-    }
-    val notes: LazyListScope.() -> Unit = {
-        item(key = "actions") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                VeyraChip("Pin this moment", { vm.pinWanted = true }, selected = true, icon = VIcon.Bookmark, enabled = playing)
-                if (lecture != null) {
-                    VeyraChip("Remove from Study", {
-                        vm.study.removeLecture(id)
-                        leave()
-                    })
-                } else if (video != null) {
-                    VeyraChip("Add to Study", { vm.studyAdd = setOf(id) }, icon = VIcon.Book)
-                }
-            }
-        }
-        val pins = vm.study.pinsOf(id)
-        item(key = "tabs") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                VeyraChip("Pins ${pins.size}", { comments = false }, selected = !comments)
-                VeyraChip("Comments" + if (playing) " ${vm.comments.size}" else "", { comments = true }, selected = comments)
-            }
-        }
-        if (!comments) {
-            if (pins.isEmpty()) item(key = "nopins") { Hint("Pin a moment to name it, add a note and draw on the frame.") }
-            items(pins, key = { it.id }) { pin ->
-                PinRow(vm, pin, onOpen = { vm.showLecture(id, pin.positionMs) })
-            }
-        } else if (playing) {
-            item(key = "write") {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SearchField(draft, { draft = it }, "Comment at this moment", Modifier.weight(1f))
-                    VeyraChip("Add", {
-                        vm.addComment(draft)
-                        draft = ""
-                    }, selected = true, enabled = draft.isNotBlank())
-                }
-            }
-            items(vm.comments.size) { index ->
-                val comment = vm.comments.getOrNull(index) ?: return@items
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VeyraChip(Format.time(comment.positionMs), { vm.player.seekTo(comment.positionMs) })
-                    Text(comment.text, color = VeyraColors.TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    IconTap(VIcon.Close, { vm.deleteComment(index) }, size = 30.dp)
-                }
-            }
-        }
-    }
-
-    if (wide) {
-        Row(modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                header()
-                player(Modifier.weight(1f).fillMaxWidth())
-            }
-            GlassSurface(Modifier.width(340.dp).fillMaxHeight(), RoundedCornerShape(22.dp)) {
-                LazyColumn(
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    content = notes,
-                )
-            }
-        }
-    } else {
-        Column(modifier.fillMaxSize().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            header()
-            player(Modifier.fillMaxWidth().padding(horizontal = 8.dp).aspectRatio(16f / 9f))
-            LazyColumn(
-                Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                content = notes,
-            )
-        }
     }
 }
 
@@ -422,16 +584,19 @@ private fun RevisionPage(vm: VeyraViewModel, bottomPadding: Dp, modifier: Modifi
     }
 }
 
-/** Pick library videos and a subject to add them to Study. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Pick library videos, a subject and a chapter to add them to Study. */
 @Composable
 fun AddLectureDialog(vm: VeyraViewModel) {
     val preset = vm.studyAdd ?: return
     var chosen by remember(preset) { mutableStateOf(preset) }
     var query by remember(preset) { mutableStateOf("") }
     var subject by remember(preset) { mutableStateOf("") }
-    val tallest = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
-    val shown = vm.videos
+    var chapter by remember(preset) { mutableStateOf("") }
+    val tallest = (LocalConfiguration.current.screenHeightDp * 0.92f).dp
+    // A video being streamed is not in the library, but it can still be added.
+    val streamed = preset.mapNotNull { id -> vm.videoById(id)?.takeIf { v -> vm.videos.none { it.id == v.id } } }
+    val everything = streamed + vm.videos
+    val shown = everything
         .filter { it.title.contains(query, true) || it.folder.contains(query, true) }
         .sortedByDescending { it.id in preset }
     Dialog(onDismissRequest = { vm.studyAdd = null }) {
@@ -444,14 +609,13 @@ fun AddLectureDialog(vm: VeyraViewModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("Add to Study", color = VeyraColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                (Subjects + vm.study.lectures.map { it.subject }).distinct().forEach { name ->
-                    VeyraChip(name, { subject = name }, selected = subject == name)
+            LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                item(key = "place") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PlaceFields(vm, subject, { subject = it }, chapter, { chapter = it })
+                        SearchField(query, { query = it }, "Search videos", Modifier.fillMaxWidth())
+                    }
                 }
-            }
-            SearchField(subject, { subject = it }, "Subject", Modifier.fillMaxWidth())
-            SearchField(query, { query = it }, "Search videos", Modifier.fillMaxWidth())
-            LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(shown, key = { it.id }) { video ->
                     val on = video.id in chosen
                     Row(
@@ -471,11 +635,10 @@ fun AddLectureDialog(vm: VeyraViewModel) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val picked = vm.videos.filter { it.id in chosen }
+                val picked = everything.filter { it.id in chosen }
                 VeyraChip("Add ${picked.size}", {
-                    vm.study.addLectures(picked, subject)
+                    vm.addToStudy(picked, subject, chapter)
                     vm.studyAdd = null
-                    vm.showMessage("Added to Study")
                 }, selected = true, enabled = picked.isNotEmpty())
                 VeyraChip("Cancel", { vm.studyAdd = null })
             }

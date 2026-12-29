@@ -21,6 +21,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -74,7 +78,7 @@ import com.ironlogic.veyra.util.Format
 
 /** V2: host this device, or browse and play what a paired device shares. */
 @Composable
-fun StreamScreen(vm: VeyraViewModel, bottomPadding: Dp, modifier: Modifier = Modifier) {
+fun StreamScreen(vm: VeyraViewModel, bottomPadding: Dp, modifier: Modifier = Modifier, wide: Boolean = false) {
     val stream = vm.stream
     var pairing by remember { mutableStateOf<String?>(null) } // address waiting for a PIN
     val browsing = stream.browsing
@@ -90,27 +94,23 @@ fun StreamScreen(vm: VeyraViewModel, bottomPadding: Dp, modifier: Modifier = Mod
     }
     BackHandler(enabled = browsing != null) { goBack() }
 
-    Column(modifier.fillMaxSize()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, top = 10.dp)) {
-            if (browsing != null) IconTap(VIcon.Back, { goBack() })
-            Text(
-                browsing?.name ?: "Stream",
-                color = VeyraColors.TextPrimary,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        if (browsing != null) {
-            RemoteLibrary(vm, browsing, bottomPadding, Modifier.weight(1f))
-        } else {
-            LazyColumn(
-                Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item(key = "host") { HostCard(vm) }
-                item(key = "shared") { SharedFoldersCard(vm) }
-                item(key = "devices") { DevicesCard(vm) { pairing = it } }
+    if (wide) {
+        StreamWide(vm, goBack, { pairing = it }, modifier)
+    } else {
+        Column(modifier.fillMaxSize()) {
+            StreamTitle(browsing, goBack, Modifier.padding(start = 16.dp, top = 10.dp))
+            if (browsing != null) {
+                RemoteLibrary(vm, browsing, bottomPadding, Modifier.weight(1f))
+            } else {
+                LazyColumn(
+                    Modifier.weight(1f),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "host") { HostCard(vm) }
+                    item(key = "shared") { SharedFoldersCard(vm) }
+                    item(key = "devices") { DevicesCard(vm) { pairing = it } }
+                }
             }
         }
     }
@@ -137,6 +137,82 @@ fun StreamScreen(vm: VeyraViewModel, bottomPadding: Dp, modifier: Modifier = Mod
                         }
                     }, selected = true, enabled = !stream.busy && host.isNotBlank() && pin.length >= 6)
                     VeyraChip("Cancel", { pairing = null })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamTitle(browsing: Peer?, goBack: () -> Unit, modifier: Modifier = Modifier) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        if (browsing != null) IconTap(VIcon.Back, { goBack() })
+        Text(
+            browsing?.name ?: "Stream",
+            color = VeyraColors.TextPrimary,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Tablet: a big area on the left (the player while something streams, otherwise this device's
+ * hosting controls) and the other devices and their files in a panel on the right.
+ */
+@Composable
+private fun StreamWide(vm: VeyraViewModel, goBack: () -> Unit, onPair: (String) -> Unit, modifier: Modifier) {
+    val stream = vm.stream
+    val browsing = stream.browsing
+    val playing = vm.player.current?.takeIf { it.uri.scheme == "http" }
+    var showThisDevice by remember { mutableStateOf(false) }
+
+    Row(modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            if (playing != null) {
+                // Leaving the page pauses; going fullscreen keeps playing.
+                DisposableEffect(Unit) {
+                    onDispose { if (!vm.fullscreen && !vm.inPip) vm.player.pause() }
+                }
+                VideoPlayerBox(
+                    vm = vm,
+                    fullscreen = false,
+                    onToggleFullscreen = { vm.fullscreen = true },
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)),
+                )
+            } else {
+                Row(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(Modifier.weight(1f)) { HostCard(vm) }
+                    Box(Modifier.weight(1f)) { SharedFoldersCard(vm) }
+                }
+            }
+        }
+        GlassSurface(Modifier.width(360.dp).fillMaxHeight(), RoundedCornerShape(22.dp)) {
+            Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+                StreamTitle(browsing, goBack, Modifier.padding(horizontal = 14.dp))
+                if (playing != null) {
+                    Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VeyraChip("Devices", { showThisDevice = false }, selected = !showThisDevice)
+                        VeyraChip("This device", { showThisDevice = true }, selected = showThisDevice)
+                    }
+                }
+                when {
+                    playing != null && showThisDevice -> Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HostCard(vm)
+                        SharedFoldersCard(vm)
+                    }
+                    browsing != null -> RemoteLibrary(vm, browsing, 14.dp, Modifier.fillMaxSize())
+                    else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp)) {
+                        DevicesCard(vm, onPair)
+                    }
                 }
             }
         }
@@ -204,6 +280,7 @@ private fun HostCard(vm: VeyraViewModel) {
         )
         VeyraChip("Forget all paired devices", {
             Hosting.forgetDevices(context)
+            vm.studySync.unlinkAll()
             vm.showMessage("Paired devices removed")
         })
     }
