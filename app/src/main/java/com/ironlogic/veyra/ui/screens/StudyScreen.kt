@@ -308,13 +308,13 @@ private fun LazyListScope.thisVideo(vm: VeyraViewModel, id: Long) {
         }
     }
     val pins = vm.study.pinsOf(id)
-    item(key = "this:pins") { SectionTitle("Pins (${pins.size})") }
+    item(key = "this:pins") { StudyHeading("Pins (${pins.size})") }
     if (pins.isEmpty()) item(key = "this:nopins") { Hint("Pin a moment, give it a label and a note.") }
     items(pins, key = { "v${it.id}" }) { pin ->
         PinRow(vm, pin, onOpen = { vm.showLecture(id, pin.positionMs) })
     }
     if (vm.player.current?.id != id) return
-    item(key = "this:comments") { SectionTitle("Comments (${vm.comments.size})") }
+    item(key = "this:comments") { StudyHeading("Comments (${vm.comments.size})") }
     item(key = "this:write") {
         var draft by remember(id) { mutableStateOf("") }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -362,7 +362,7 @@ private fun LazyListScope.lectureList(vm: VeyraViewModel) {
         )
     groups.forEach { (place, lectures) ->
         item(key = "g:${place.first}/${place.second}") {
-            SectionTitle("${place.first} · ${place.second.ifEmpty { StudyLogic.NO_CHAPTER }}")
+            StudyHeading("${place.first} · ${place.second.ifEmpty { StudyLogic.NO_CHAPTER }}")
         }
         items(lectures.sortedBy { it.title.lowercase() }, key = { "l${it.videoId}" }) { LectureRow(vm, it) }
     }
@@ -412,7 +412,7 @@ private fun LazyListScope.pinList(vm: VeyraViewModel, exportPins: (List<Pin>) ->
     }
     if (shown.isEmpty()) item(key = "nopins") { Hint("No pins here. Tap the bookmark on any video to make one.") }
     shown.forEach { (place, pins) ->
-        item(key = "p:${place.first}/${place.second}") { SectionTitle("${place.first} · ${place.second}") }
+        item(key = "p:${place.first}/${place.second}") { StudyHeading("${place.first} · ${place.second}") }
         items(pins, key = { it.id }) { pin ->
             PinRow(vm, pin, onOpen = { vm.showLecture(pin.videoId, pin.positionMs) }, showVideo = true)
         }

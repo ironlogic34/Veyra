@@ -84,7 +84,7 @@ internal fun ChipRow(modifier: Modifier = Modifier, content: @Composable () -> U
 }
 
 @Composable
-internal fun SectionTitle(text: String) {
+internal fun StudyHeading(text: String) {
     Text(text, color = VeyraColors.Violet, fontSize = 13.sp, fontWeight = FontWeight.Bold)
 }
 
