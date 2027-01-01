@@ -190,12 +190,11 @@ fun TabletScreen(
                     transitionSpec = {
                         val way = if (targetState.ordinal > initialState.ordinal) 1 else -1
                         (
-                            slideInVertically(Motion.spatial()) { way * it / 7 } +
-                                fadeIn(Motion.effects()) +
-                                scaleIn(Motion.effects(), initialScale = 0.96f)
+                            slideInHorizontally(tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { way * it / 18 } +
+                                fadeIn(tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                             ).togetherWith(
-                            slideOutVertically(Motion.spatial()) { -way * it / 10 } +
-                                fadeOut(tween(120)),
+                            slideOutHorizontally(tween(190, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { -way * it / 24 } +
+                                fadeOut(tween(150)),
                         )
                     },
                     label = "tabletTab",
