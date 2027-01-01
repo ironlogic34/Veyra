@@ -214,7 +214,7 @@ float3 liquid(float2 xy) {
     col = mix(col, ambient * 1.08, blend);
 
     // A very faint grain hides the steps between neighbouring shades.
-    return mix(uBase, col, 0.80) + (hash(xy) - 0.5) / 255.0;
+    return mix(uBase, col, 0.84) + (hash(xy) - 0.5) / 255.0;
 }
 
 float roundBox(float2 p, float2 hs, float radius) {
