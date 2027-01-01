@@ -3,6 +3,7 @@ package com.ironlogic.veyra.ui.screens
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
@@ -98,9 +99,25 @@ internal class GalaxySky(private val radius: Float) {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
     }
     private val spot = FloatArray(3)
-    private val cloud = listOf(0xFF4B2E9B, 0xFF0E5A8A, 0xFF8A2A6E, 0xFF1D3F91).map { glowSprite(it.toInt(), false) }
+    private val cloud = listOf(
+        0xFF4B2E9B, 0xFF0E5A8A, 0xFF8A2A6E, 0xFF1D3F91,
+        0xFF3D78A8, 0xFF6A2B92, 0xFFB23D83, 0xFF285B9D,
+    ).map { glowSprite(it.toInt(), false) }
     private val heart = glowSprite(0xFFFFC98A.toInt(), false)
     private val haze = glowSprite(0xFF7A5CFF.toInt(), false)
+    private val armPath = Path()
+    private val armGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+    }
+    private val armCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+    }
 
     fun draw(
         canvas: Canvas,
@@ -124,12 +141,13 @@ internal class GalaxySky(private val radius: Float) {
                 canvas, sprite,
                 midX + cos(a) * width * 0.38f,
                 midY + sin(a * 1.3f) * height * 0.3f - (camera.pitch - 0.6f) * height * 0.2f,
-                big * (0.42f + 0.06f * sin(time * 0.1f + i)),
-                0.56f,
+                big * (0.34f + 0.09f * sin(time * 0.12f + i * 1.7f)),
+                0.48f,
             )
         }
 
         drawFar(canvas, camera, time, midX, midY, big, density)
+        drawSpiralArms(canvas, camera, time, focal, midX, midY, density)
 
         if (camera.project(0f, 0f, 0f, focal, midX, midY, spot)) {
             val s = spot[2]
@@ -156,6 +174,52 @@ internal class GalaxySky(private val radius: Float) {
             dot.alpha = ((if (band % 2 == 0) 175 else 105) * twinkle).toInt()
             dot.strokeWidth = density * if (band % 2 == 0) 1.7f else 3.2f
             canvas.drawPoints(dustPoints[band], 0, dustCount[band], dot)
+        }
+    }
+
+    private fun drawSpiralArms(
+        canvas: Canvas,
+        camera: GalaxyCamera,
+        time: Float,
+        focal: Float,
+        midX: Float,
+        midY: Float,
+        density: Float,
+    ) {
+        // Long luminous arms make the spiral readable as a galaxy, not a flat scatter plot.
+        for (arm in 0 until 3) {
+            armPath.reset()
+            var started = false
+            for (step in 0..160) {
+                val t = step / 160f
+                val r = radius * (0.045f + 1.24f * t)
+                val angle = arm * (2f * PI.toFloat() / 3f) +
+                    ln(0.045f + t) * 2.4f + time * 0.026f
+                val y = sin(t * PI.toFloat() * 2.6f + arm) * radius * 0.045f
+                if (camera.project(
+                        r * cos(angle), y, r * sin(angle),
+                        focal, midX, midY, spot,
+                    )
+                ) {
+                    if (started) armPath.lineTo(spot[0], spot[1])
+                    else {
+                        armPath.moveTo(spot[0], spot[1])
+                        started = true
+                    }
+                } else {
+                    started = false
+                }
+            }
+
+            armGlow.color = ARM_COLOURS[arm]
+            armGlow.alpha = 34
+            armGlow.strokeWidth = density * 17f
+            canvas.drawPath(armPath, armGlow)
+
+            armCore.color = ARM_COLOURS[arm]
+            armCore.alpha = 62
+            armCore.strokeWidth = density * 2.4f
+            canvas.drawPath(armPath, armCore)
         }
     }
 
@@ -196,12 +260,13 @@ internal class GalaxySky(private val radius: Float) {
     }
 
     private companion object {
-        const val FAR = 1800
-        const val DUST = 9000
+        const val FAR = 1400
+        const val DUST = 6200
         const val ARMS = 3
         const val BANDS = 4
 
         /** Warm at the heart, then violet, blue and pink towards the rim. */
         val COLOURS = intArrayOf(0xFFFFE2B8.toInt(), 0xFFB79CFF.toInt(), 0xFF6FB6FF.toInt(), 0xFFFF7FC3.toInt())
+        val ARM_COLOURS = intArrayOf(0xFFB69BFF.toInt(), 0xFF68B8FF.toInt(), 0xFFFF82C7.toInt())
     }
 }
