@@ -251,6 +251,9 @@ half4 main(float2 fragCoord) {
 private fun newShader(): RuntimeShader? =
     if (Build.VERSION.SDK_INT >= 33) runCatching { RuntimeShader(LIQUID_SHADER) }.getOrNull() else null
 
+private val ambientUniform = FloatArray(12 * 3)
+private val ambientPositionUniform = FloatArray(12 * 2)
+
 private fun setColors(shader: RuntimeShader) {
     if (Build.VERSION.SDK_INT < 33) return
     val colors = LiquidState.colors
@@ -259,19 +262,17 @@ private fun setColors(shader: RuntimeShader) {
     shader.setFloatUniform("uB", colors[1].red, colors[1].green, colors[1].blue)
     shader.setFloatUniform("uC", colors[2].red, colors[2].green, colors[2].blue)
     shader.setFloatUniform("uBase", base.red, base.green, base.blue)
-    val ambient = FloatArray(12 * 3)
     LiquidState.ambientColors.forEachIndexed { i, color ->
-        ambient[i * 3] = color.red
-        ambient[i * 3 + 1] = color.green
-        ambient[i * 3 + 2] = color.blue
+        ambientUniform[i * 3] = color.red
+        ambientUniform[i * 3 + 1] = color.green
+        ambientUniform[i * 3 + 2] = color.blue
     }
-    shader.setFloatUniform("uAmbient", ambient)
-    val positions = FloatArray(12 * 2)
+    shader.setFloatUniform("uAmbient", ambientUniform)
     LiquidState.ambientPositions.forEachIndexed { i, position ->
-        positions[i * 2] = position.x
-        positions[i * 2 + 1] = position.y
+        ambientPositionUniform[i * 2] = position.x
+        ambientPositionUniform[i * 2 + 1] = position.y
     }
-    shader.setFloatUniform("uAmbientPos", positions)
+    shader.setFloatUniform("uAmbientPos", ambientPositionUniform)
     shader.setFloatUniform("uAmbientAmount", LiquidState.ambientAmount * LiquidState.ambientStrength)
     shader.setFloatUniform("uAmbientSpread", 0.4f + LiquidState.ambientSpread * 1.8f)
 }
