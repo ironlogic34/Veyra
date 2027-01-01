@@ -93,6 +93,8 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
         var last = 0L
         while (true) {
             withFrameNanos { now ->
+                // Bound projection and particle rendering to 30fps on mid-range tablets.
+                if (last != 0L && now - last < 33_000_000L) return@withFrameNanos
                 val seconds = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
                 last = now
                 val next = time + seconds
