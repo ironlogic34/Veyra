@@ -125,7 +125,7 @@ internal class GalaxySky(private val radius: Float) {
                 midX + cos(a) * width * 0.38f,
                 midY + sin(a * 1.3f) * height * 0.3f - (camera.pitch - 0.6f) * height * 0.2f,
                 big * (0.42f + 0.06f * sin(time * 0.1f + i)),
-                0.32f,
+                0.56f,
             )
         }
 
@@ -133,9 +133,9 @@ internal class GalaxySky(private val radius: Float) {
 
         if (camera.project(0f, 0f, 0f, focal, midX, midY, spot)) {
             val s = spot[2]
-            stamp.draw(canvas, haze, spot[0], spot[1], radius * 0.75f * s, 0.34f)
-            stamp.draw(canvas, heart, spot[0], spot[1], radius * 0.28f * s, 0.55f)
-            stamp.draw(canvas, heart, spot[0], spot[1], radius * 0.1f * s, 0.85f)
+            stamp.draw(canvas, haze, spot[0], spot[1], radius * 0.95f * s, 0.62f)
+            stamp.draw(canvas, heart, spot[0], spot[1], radius * 0.34f * s, 0.72f)
+            stamp.draw(canvas, heart, spot[0], spot[1], radius * 0.13f * s, 0.95f)
         }
 
         dustCount.fill(0)
