@@ -168,6 +168,15 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
                     color = 0x30B79CFF
                 }
             }
+            val orbitPath = remember { android.graphics.Path() }
+            val orbitPaint = remember {
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    strokeJoin = android.graphics.Paint.Join.ROUND
+                    xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
+                }
+            }
 
             Canvas(
                 Modifier
@@ -251,9 +260,33 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
 
                     galaxy.clusters.forEachIndexed { i, c ->
                         if (c.depth == 0) return@forEachIndexed
-                        if (!camera.project(at[i * 3], at[i * 3 + 1], at[i * 3 + 2], focal, midX, midY, spot)) {
-                            return@forEachIndexed
+                        val cx = at[i * 3]
+                        val cy = at[i * 3 + 1]
+                        val cz = at[i * 3 + 2]
+                        val orbitRadius = c.radius * 0.78f
+                        orbitPath.reset()
+                        var started = false
+                        for (step in 0..56) {
+                            val angle = step / 56f * (2f * Math.PI.toFloat())
+                            val x = cx + kotlin.math.cos(angle) * orbitRadius
+                            val y = cy + kotlin.math.sin(angle) * orbitRadius * 0.09f
+                            val z = cz + kotlin.math.sin(angle) * orbitRadius
+                            if (camera.project(x, y, z, focal, midX, midY, spot)) {
+                                if (started) orbitPath.lineTo(spot[0], spot[1])
+                                else {
+                                    orbitPath.moveTo(spot[0], spot[1])
+                                    started = true
+                                }
+                            } else {
+                                started = false
+                            }
                         }
+                        orbitPaint.color = if (c.depth % 2 == 0) VeyraColors.Pink.toArgb() else VeyraColors.Violet.toArgb()
+                        orbitPaint.alpha = if (c.depth == 1) 54 else 32
+                        orbitPaint.strokeWidth = density * if (c.depth == 1) 1.45f else 0.9f
+                        paper.drawPath(orbitPath, orbitPaint)
+
+                        if (!camera.project(cx, cy, cz, focal, midX, midY, spot)) return@forEachIndexed
                         val r = c.radius * spot[2]
                         stamp.draw(paper, sprites[3], spot[0], spot[1], r, 0.28f)
                         stamp.draw(paper, sprites[2], spot[0], spot[1], (22f * spot[2]).coerceIn(5f * density, 26f * density), 0.9f)
