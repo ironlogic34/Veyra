@@ -1089,7 +1089,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun knock() {
         knocks.add(SystemClock.elapsedRealtime())
-        while (knocks.size > 5) knocks.removeAt(0)
+        while (knocks.size > 4) knocks.removeAt(0)
         if (Rhythm.matches(knocks)) {
             knocks.clear()
             vaultAsked = true
