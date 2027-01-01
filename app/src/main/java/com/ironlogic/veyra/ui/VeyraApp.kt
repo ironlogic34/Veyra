@@ -240,7 +240,7 @@ fun VeyraApp(vm: VeyraViewModel) {
     }
     // Panels can only bend the liquid when the liquid is what lies behind them.
     val glass = resolveGlass(context, vm.settings.glassEffect).let {
-        if (!liquid && it == GlassEffect.Full) GlassEffect.Light else it
+        if (!unifiedBackground && it == GlassEffect.Full) GlassEffect.Light else it
     }
     // Search floats over the app, which goes out of focus behind it (Android 12 and newer).
     val blur by animateDpAsState(if (vm.searchOpen) 18.dp else 0.dp, label = "searchBlur")
@@ -266,7 +266,9 @@ fun VeyraApp(vm: VeyraViewModel) {
                     stack = vm.stack,
                     onBack = { vm.pop() },
                     gestureEnabled = !vm.playerLocked,
-                    pageBackground = { route -> if (liquid && route == Route.Home) Modifier else background },
+                    pageBackground = { route ->
+                        if (unifiedBackground && (route == Route.Home || route == Route.Player)) Modifier else background
+                    },
                     modifier = Modifier.fillMaxSize(),
                 ) { route ->
                     when (route) {
