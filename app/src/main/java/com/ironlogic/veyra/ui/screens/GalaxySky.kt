@@ -84,7 +84,8 @@ internal class GalaxySky(private val radius: Float) {
             val blur = random.nextGaussian().toFloat() * (0.34f - 0.18f * t)
             dustR[i] = r
             dustA[i] = arm + wind + blur
-            dustY[i] = random.nextGaussian().toFloat() * radius * 0.035f * (1.3f - t)
+            // A thicker, tilted dust disk gives the spiral visible depth instead of a flat line.
+            dustY[i] = random.nextGaussian().toFloat() * radius * 0.12f * (1.35f - t)
         }
     }
 
@@ -195,8 +196,8 @@ internal class GalaxySky(private val radius: Float) {
     }
 
     private companion object {
-        const val FAR = 900
-        const val DUST = 3200
+        const val FAR = 1800
+        const val DUST = 9000
         const val ARMS = 3
         const val BANDS = 4
 
