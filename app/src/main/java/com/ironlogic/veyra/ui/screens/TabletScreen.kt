@@ -129,17 +129,9 @@ fun TabletScreen(
     // The tablet has its own live search, so no filter is left over from the phone layout.
     LaunchedEffect(Unit) { vm.videoQuery = "" }
 
-    // Where the player is, so the ambient light can flow out from it across the whole screen.
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    var playerBox by remember { mutableStateOf(Rect.Zero) }
     val shownLeft by animateDpAsState(leftWidth, Motion.spatial(), label = "leftColumn")
 
-    Box(modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
-        if (isVideo) {
-            AmbientGlow(vm, Modifier.fillMaxSize(), outsetDp = 80) {
-                if (playerBox.isEmpty) null else playerBox.translate(-origin.x, -origin.y)
-            }
-        }
+    Box(modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -205,7 +197,7 @@ fun TabletScreen(
                     when (shown) {
                         Destination.Video -> TabletVideoContent(
                             vm, actions, foldersFirst, onToggleFullscreen,
-                            onPlayerPlaced = { playerBox = it },
+                            onPlayerPlaced = {},
                             modifier = Modifier.fillMaxSize(),
                         )
                         Destination.Music -> Column(Modifier.fillMaxSize()) {
