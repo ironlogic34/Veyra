@@ -11,6 +11,7 @@ import com.ironlogic.veyra.ui.screens.SearchOverlay
 import com.ironlogic.veyra.ui.components.resolveGlass
 import com.ironlogic.veyra.ui.components.LocalGlass
 import com.ironlogic.veyra.ui.components.LiquidBackground
+import com.ironlogic.veyra.ui.components.LiquidState
 import com.ironlogic.veyra.data.GlassEffect
 import androidx.compose.ui.draw.blur
 import androidx.compose.animation.core.animateDpAsState
@@ -230,8 +231,13 @@ fun VeyraApp(vm: VeyraViewModel) {
     var splashDone by rememberSaveable { mutableStateOf(Motion.splash == SplashStyle.Off) }
 
     val liquid = vm.settings.backgroundStyle == BackgroundStyle.Liquid
-    val videoAmbient = vm.settings.ambientGlow && vm.player.current != null && !vm.player.audioOnly
+    val playerVisible = vm.fullscreen || onPlayerPage || (useTabletLayout && vm.destination == Destination.Video)
+    val videoAmbient = vm.settings.ambientGlow && vm.player.current != null && !vm.player.audioOnly &&
+        !vm.inPip && playerVisible
     val unifiedBackground = liquid || videoAmbient
+    LaunchedEffect(videoAmbient) {
+        if (!videoAmbient) LiquidState.offerAmbient(emptyList())
+    }
     val background = when (vm.settings.backgroundStyle) {
         BackgroundStyle.Aurora -> Modifier.background(
             Brush.verticalGradient(listOf(VeyraColors.Bg, VeyraColors.Deep)),
@@ -249,7 +255,13 @@ fun VeyraApp(vm: VeyraViewModel) {
         Box(Modifier.fillMaxSize().then(background)) {
             Box(Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier)) {
             if (unifiedBackground && !vm.inPip) {
-                LiquidBackground(vm.settings.liquidPalette, vm.settings.liquidSpeed, Modifier.fillMaxSize())
+                LiquidBackground(
+                    vm.settings.liquidPalette,
+                    vm.settings.liquidSpeed,
+                    Modifier.fillMaxSize(),
+                    vm.settings.ambientStrength,
+                    vm.settings.ambientSpread,
+                )
             }
             if (vm.fullscreen || vm.inPip) {
                 VideoPlayerBox(
