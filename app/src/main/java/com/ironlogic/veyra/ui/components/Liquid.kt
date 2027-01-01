@@ -95,22 +95,38 @@ object LiquidState {
     var colors by mutableStateOf(listOf(Color(0xFF8E7CFF), Color(0xFFFF7CC0), Color(0xFF4FD8C0)))
     var base by mutableStateOf(Color(0xFF0A0B10))
     var ambientColors by mutableStateOf(List(12) { Color.Black })
+    var ambientPositions by mutableStateOf(defaultAmbientPositions())
     var ambientAmount by mutableFloatStateOf(0f)
 
     private var targetAmbient = List(12) { Color.Black }
+    private var targetPositions = defaultAmbientPositions()
     private var targetAmount = 0f
 
-    /** Video edge samples are inputs to the same background shader, never a second overlay. */
-    fun offerAmbient(colors: List<Color>) {
+    private fun defaultAmbientPositions() = listOf(
+        Offset(0.125f, 0f), Offset(0.375f, 0f), Offset(0.625f, 0f), Offset(0.875f, 0f),
+        Offset(1f, 0.25f), Offset(1f, 0.75f),
+        Offset(0.875f, 1f), Offset(0.625f, 1f), Offset(0.375f, 1f), Offset(0.125f, 1f),
+        Offset(0f, 0.75f), Offset(0f, 0.25f),
+    )
+
+    /** Video edge samples are inputs to the same flowing shader, never a separate overlay. */
+    fun offerAmbient(colors: List<Color>, positions: List<Offset> = defaultAmbientPositions()) {
         targetAmbient = if (colors.size == 12) colors else List(12) { Color.Black }
+        targetPositions = if (colors.size == 12 && positions.size == 12) positions else defaultAmbientPositions()
         targetAmount = if (colors.size == 12) 1f else 0f
     }
 
-    /** One shared clock advances both the liquid and the smoothed video palette. */
+    /** One shared clock advances both liquid motion and the smoothed video palette/positions. */
     fun advance(seconds: Float, speed: Float) {
         if (speed > 0f) this.seconds = (this.seconds + seconds * speed) % 3600f
         val k = 1f - exp(-seconds.coerceIn(0f, 0.1f) * 3.6f)
         ambientColors = List(12) { i -> lerp(ambientColors[i], targetAmbient[i], k) }
+        ambientPositions = List(12) { i ->
+            Offset(
+                ambientPositions[i].x + (targetPositions[i].x - ambientPositions[i].x) * k,
+                ambientPositions[i].y + (targetPositions[i].y - ambientPositions[i].y) * k,
+            )
+        }
         ambientAmount += (targetAmount - ambientAmount) * k
     }
 }
@@ -247,15 +263,12 @@ private fun setColors(shader: RuntimeShader) {
         ambient[i * 3 + 2] = color.blue
     }
     shader.setFloatUniform("uAmbient", ambient)
-    shader.setFloatUniform(
-        "uAmbientPos",
-        floatArrayOf(
-            0.125f, 0f, 0.375f, 0f, 0.625f, 0f, 0.875f, 0f,
-            1f, 0.25f, 1f, 0.75f,
-            0.875f, 1f, 0.625f, 1f, 0.375f, 1f, 0.125f, 1f,
-            0f, 0.75f, 0f, 0.25f,
-        ),
-    )
+    val positions = FloatArray(12 * 2)
+    LiquidState.ambientPositions.forEachIndexed { i, position ->
+        positions[i * 2] = position.x
+        positions[i * 2 + 1] = position.y
+    }
+    shader.setFloatUniform("uAmbientPos", positions)
     shader.setFloatUniform("uAmbientAmount", LiquidState.ambientAmount)
 }
 
