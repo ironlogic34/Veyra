@@ -297,9 +297,11 @@ private fun AppearancePage(vm: VeyraViewModel) {
     if (s.ambientGlow) {
         ValueBar(s.ambientStrength, "Glow") { s.ambientStrength = it }
         ValueBar(s.ambientSpread, "Reach") { s.ambientSpread = it }
-        SwitchRow("Glow border", "Shrink a full-screen picture so the light shows around it", s.ambientFrame) {
-            s.ambientFrame = it
-        }
+        Text(
+            "Liquid colour spreads behind the picture without shrinking it or adding a frame.",
+            color = VeyraColors.TextMuted,
+            fontSize = 11.sp,
+        )
     }
 
     var editingProfile by remember { mutableStateOf(false) }
