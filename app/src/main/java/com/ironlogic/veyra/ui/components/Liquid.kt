@@ -67,6 +67,8 @@ import com.ironlogic.veyra.ui.theme.VeyraColors
 import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.exp
+import androidx.compose.ui.graphics.lerp
 
 /** The glass look in use on this device (never [GlassEffect.Auto]). */
 val LocalGlass = compositionLocalOf { GlassEffect.Light }
@@ -92,6 +94,25 @@ object LiquidState {
     var height by mutableFloatStateOf(1f)
     var colors by mutableStateOf(listOf(Color(0xFF8E7CFF), Color(0xFFFF7CC0), Color(0xFF4FD8C0)))
     var base by mutableStateOf(Color(0xFF0A0B10))
+    var ambientColors by mutableStateOf(List(12) { Color.Black })
+    var ambientAmount by mutableFloatStateOf(0f)
+
+    private var targetAmbient = List(12) { Color.Black }
+    private var targetAmount = 0f
+
+    /** Video edge samples are inputs to the same background shader, never a second overlay. */
+    fun offerAmbient(colors: List<Color>) {
+        targetAmbient = if (colors.size == 12) colors else List(12) { Color.Black }
+        targetAmount = if (colors.size == 12) 1f else 0f
+    }
+
+    /** One shared clock advances both the liquid and the smoothed video palette. */
+    fun advance(seconds: Float, speed: Float) {
+        if (speed > 0f) this.seconds = (this.seconds + seconds * speed) % 3600f
+        val k = 1f - exp(-seconds.coerceIn(0f, 0.1f) * 3.6f)
+        ambientColors = List(12) { i -> lerp(ambientColors[i], targetAmbient[i], k) }
+        ambientAmount += (targetAmount - ambientAmount) * k
+    }
 }
 
 /*
@@ -110,6 +131,9 @@ uniform float3 uA;
 uniform float3 uB;
 uniform float3 uC;
 uniform float3 uBase;
+uniform float3 uAmbient[12];
+uniform float2 uAmbientPos[12];
+uniform float uAmbientAmount;
 
 // No sin() here: with large arguments it loses precision on some phone graphics chips and the
 // noise breaks into straight lines.
@@ -152,6 +176,24 @@ float3 liquid(float2 xy) {
     float3 col = mix(uBase, uA, smoothstep(0.30, 0.85, f));
     col = mix(col, uB, smoothstep(0.48, 0.88, q.x) * 0.85);
     col = mix(col, uC, smoothstep(0.52, 0.92, r.y) * 0.75);
+
+    // Video colours become part of this same flowing field. Each sampled edge colour
+    // softly influences its nearest region and blends into the palette over time.
+    float2 uv = xy / max(uRes, float2(1.0));
+    float3 ambient = float3(0.0);
+    float ambientWeight = 0.0;
+    for (int i = 0; i < 12; i++) {
+        float2 delta = (uv - uAmbientPos[i]) * float2(1.15, 1.15);
+        float weight = 1.0 / (dot(delta, delta) + 0.035);
+        weight *= weight;
+        ambient += uAmbient[i] * weight;
+        ambientWeight += weight;
+    }
+    ambient /= max(ambientWeight, 0.001);
+    float ambientFlow = 0.72 + 0.28 * fbm(p * 1.35 + float2(t * 0.7, -t * 0.45));
+    float blend = clamp(uAmbientAmount * ambientFlow * 0.74, 0.0, 0.72);
+    col = mix(col, ambient * 1.08, blend);
+
     // A very faint grain hides the steps between neighbouring shades.
     return mix(uBase, col, 0.62) + (hash(xy) - 0.5) / 255.0;
 }
@@ -198,6 +240,23 @@ private fun setColors(shader: RuntimeShader) {
     shader.setFloatUniform("uB", colors[1].red, colors[1].green, colors[1].blue)
     shader.setFloatUniform("uC", colors[2].red, colors[2].green, colors[2].blue)
     shader.setFloatUniform("uBase", base.red, base.green, base.blue)
+    val ambient = FloatArray(12 * 3)
+    LiquidState.ambientColors.forEachIndexed { i, color ->
+        ambient[i * 3] = color.red
+        ambient[i * 3 + 1] = color.green
+        ambient[i * 3 + 2] = color.blue
+    }
+    shader.setFloatUniform("uAmbient", ambient)
+    shader.setFloatUniform(
+        "uAmbientPos",
+        floatArrayOf(
+            0.125f, 0f, 0.375f, 0f, 0.625f, 0f, 0.875f, 0f,
+            1f, 0.25f, 1f, 0.75f,
+            0.875f, 1f, 0.625f, 1f, 0.375f, 1f, 0.125f, 1f,
+            0f, 0.75f, 0f, 0.25f,
+        ),
+    )
+    shader.setFloatUniform("uAmbientAmount", LiquidState.ambientAmount)
 }
 
 /**
@@ -218,12 +277,12 @@ fun LiquidBackground(palette: LiquidPalette, speed: Float, modifier: Modifier = 
     }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(speed, owner) {
-        if (speed <= 0f) return@LaunchedEffect
-        // Only moves while the app is visible; about 20 steps a second is plenty for something this slow.
+        // One clock updates the background flow and the eased video palette together.
+        // It runs only while the app is visible, even when the user pauses the animation.
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                delay(50)
-                LiquidState.seconds = (LiquidState.seconds + 0.05f * speed) % 3600f
+                delay(33)
+                LiquidState.advance(0.033f, speed)
             }
         }
     }
