@@ -353,6 +353,8 @@ private fun RemoteLibrary(vm: VeyraViewModel, peer: Peer, bottomPadding: Dp, mod
     val stream = vm.stream
     val settings = vm.settings
     val context = LocalContext.current
+    // Saving works either way; the answer only decides whether the notification shows.
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var query by remember(peer.name) { mutableStateOf("") }
     val kind = settings.remoteKind
     val all = stream.remoteItems
@@ -434,12 +436,13 @@ private fun RemoteLibrary(vm: VeyraViewModel, peer: Peer, bottomPadding: Dp, mod
                     }
                 }
                 items(group, key = { it.key }) { item ->
-                    val copying = DeviceSaver.saving == item.key
+                    val saving = DeviceSaver.stateOf(item)
+                    val copying = saving != null
                     val facts = buildList {
                         if (item.durationMs > 0) add(Format.time(item.durationMs))
                         if (item.sizeBytes > 0) add(Format.size(item.sizeBytes))
                         if (searching) add(item.folder)
-                        if (copying) add("Saving ${DeviceSaver.percent}%")
+                        if (saving != null) add(if (saving < 0) "Waiting" else "Saving $saving%")
                     }
                     RemoteRow(
                         icon = if (item.isAudio) VIcon.Music else VIcon.Play,
@@ -449,8 +452,15 @@ private fun RemoteLibrary(vm: VeyraViewModel, peer: Peer, bottomPadding: Dp, mod
                             IconTap(
                                 if (copying) VIcon.Close else VIcon.Download,
                                 {
-                                    if (copying) DeviceSaver.cancel()
-                                    else DeviceSaver.save(context, peer, item, vm::showMessage)
+                                    if (copying) {
+                                        DeviceSaver.cancel(item)
+                                    } else {
+                                        // The progress notification needs permission on Android 13+.
+                                        if (Build.VERSION.SDK_INT >= 33) {
+                                            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                        DeviceSaver.save(context, peer, item, vm::showMessage)
+                                    }
                                 },
                                 size = 40.dp,
                             )

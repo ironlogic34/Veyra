@@ -6,54 +6,33 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import com.ironlogic.veyra.data.Trace
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Copies a file from a paired device into this one. One at a time, while the app stays alive. */
+/** Copies a file from a paired device into this one, also while you use other apps. */
 object DeviceSaver {
-    /** The key of the item being copied, and how far it is. */
-    var saving by mutableStateOf<String?>(null)
-        private set
-    var percent by mutableStateOf(0)
-        private set
-    private val scope = MainScope()
-    private var job: Job? = null
+    private fun key(item: RemoteItem) = "save:${item.key}"
+
+    /** How far this item is: null = not being saved, -1 = waiting its turn. */
+    fun stateOf(item: RemoteItem): Int? = when {
+        !Transfers.has(key(item)) -> null
+        Transfers.current == key(item) -> Transfers.percent
+        else -> -1
+    }
 
     fun save(context: Context, peer: Peer, item: RemoteItem, notify: (String) -> Unit) {
         if (Build.VERSION.SDK_INT < 29) return notify("Saving needs Android 10 or newer")
-        if (saving != null) return notify("One file is already being saved")
         val app = context.applicationContext
-        saving = item.key
-        percent = 0
-        notify("Saving ${item.title}")
-        job = scope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) { copy(app, peer, item) { percent = it } }
-            }
-            saving = null
-            val text = result.fold(
-                { "Saved to $it" },
-                { "Could not save ${item.title}" },
-            )
-            Trace.add(text + (result.exceptionOrNull()?.let { " (${it.message})" } ?: ""))
-            notify(text)
+        val started = Transfers.start(app, key(item), item.title, { progress -> copy(app, peer, item, progress) }) {
+            result ->
+            notify(result.fold({ "Saved to $it" }, { "Could not save ${item.title}" }))
         }
+        if (started) notify("Saving ${item.title}. You can leave the app")
     }
 
-    fun cancel() {
-        job?.cancel()
-        saving = null
-    }
+    fun cancel(item: RemoteItem) = Transfers.cancel(key(item))
 
     private suspend fun copy(context: Context, peer: Peer, item: RemoteItem, progress: (Int) -> Unit): String =
         withContext(Dispatchers.IO) {
@@ -87,24 +66,8 @@ object DeviceSaver {
                 val uri = checkNotNull(resolver.insert(collection, values))
                 var finished = false
                 try {
-                    var done = 0L
-                    resolver.openOutputStream(uri)!!.use { out ->
-                        connection.inputStream.use { input ->
-                            val buffer = ByteArray(128 * 1024)
-                            var shown = -1
-                            while (true) {
-                                ensureActive()
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                out.write(buffer, 0, n)
-                                done += n
-                                val now = if (size > 0) (done * 100 / size).toInt() else 0
-                                if (now != shown) {
-                                    shown = now
-                                    progress(now)
-                                }
-                            }
-                        }
+                    val done = resolver.openOutputStream(uri)!!.use { out ->
+                        connection.inputStream.use { input -> Transfers.pipe(input, out, size, progress) }
                     }
                     check(size <= 0 || done == size) { "Connection dropped" }
                     resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)

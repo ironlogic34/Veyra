@@ -76,6 +76,15 @@ import com.ironlogic.veyra.ui.nav.SideRail
 import com.ironlogic.veyra.ui.theme.VeyraColors
 import com.ironlogic.veyra.util.FolderPath
 import com.ironlogic.veyra.util.Format
+import com.ironlogic.veyra.ui.theme.Motion
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.tween
 
 private val StripWidth = 34.dp
 private val FoldersWidth = 200.dp
@@ -118,63 +127,96 @@ fun TabletScreen(
     // The tablet has its own live search, so no filter is left over from the phone layout.
     LaunchedEffect(Unit) { vm.videoQuery = "" }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(VeyraColors.accentHorizontal()),
-        )
-        Row(
+    // Where the player is, so the ambient light can flow out from it across the whole screen.
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var playerBox by remember { mutableStateOf(Rect.Zero) }
+    val shownLeft by animateDpAsState(leftWidth, Motion.spatial(), label = "leftColumn")
+
+    Box(modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+        if (isVideo) {
+            AmbientGlow(vm, Modifier.fillMaxSize(), outsetDp = 80) {
+                if (playerBox.isEmpty) null else playerBox.translate(-origin.x, -origin.y)
+            }
+        }
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(VeyraColors.accentHorizontal()),
+            )
+            Row(
                 modifier = Modifier
-                    .width(leftWidth)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                        .width(shownLeft)
+                        .fillMaxHeight(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SideRail(
-                        selected = vm.destination,
-                        onSelect = { vm.destination = it },
-                        expanded = railExpanded,
-                        onToggleExpand = { railExpanded = !railExpanded },
-                        onSearch = { vm.searchOpen = true },
-                        onSearchPlaced = { vm.searchAnchor = it },
-                        modifier = Modifier.fillMaxHeight(if (isVideo) 0.68f else 1f),
-                    )
+                    // The rail runs the full height, so it does not jump between tabs.
+                    Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SideRail(
+                            selected = vm.destination,
+                            onSelect = { vm.destination = it },
+                            expanded = railExpanded,
+                            onToggleExpand = { railExpanded = !railExpanded },
+                            onSearch = { vm.searchOpen = true },
+                            onSearchPlaced = { vm.searchAnchor = it },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isVideo && firstCollapsed) ProfilePill(vm, compact = true, Modifier.width(railWidth))
+                    }
                     if (isVideo) {
-                        LibraryPanel(vm, actions, foldersFirst, firstCollapsed, Modifier.weight(1f).fillMaxHeight())
+                        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LibraryPanel(vm, actions, foldersFirst, firstCollapsed, Modifier.weight(1f).fillMaxWidth())
+                            if (!firstCollapsed) ProfilePill(vm, compact = false, Modifier.fillMaxWidth())
+                        }
                     }
                 }
-                if (isVideo) ProfilePill(vm, compact = firstCollapsed, Modifier.fillMaxWidth())
-            }
 
-            when (vm.destination) {
-                Destination.Video -> TabletVideoContent(vm, actions, foldersFirst, onToggleFullscreen, Modifier.weight(1f))
-                Destination.Music -> Column(Modifier.weight(1f)) {
-                    MusicScreen(vm, actions, 16.dp, Modifier.weight(1f))
-                    MiniPlayer(vm)
+                // The new page rises or drops in, following the direction you moved along the rail.
+                AnimatedContent(
+                    targetState = vm.destination,
+                    transitionSpec = {
+                        val way = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                        (
+                            slideInVertically(Motion.spatial()) { way * it / 7 } +
+                                fadeIn(Motion.effects()) +
+                                scaleIn(Motion.effects(), initialScale = 0.96f)
+                            ).togetherWith(
+                            slideOutVertically(Motion.spatial()) { -way * it / 10 } +
+                                fadeOut(tween(120)),
+                        )
+                    },
+                    label = "tabletTab",
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                ) { shown ->
+                    when (shown) {
+                        Destination.Video -> TabletVideoContent(
+                            vm, actions, foldersFirst, onToggleFullscreen,
+                            onPlayerPlaced = { playerBox = it },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Destination.Music -> Column(Modifier.fillMaxSize()) {
+                            MusicScreen(vm, actions, 16.dp, Modifier.weight(1f))
+                            MiniPlayer(vm)
+                        }
+                        Destination.Stream -> StreamScreen(vm, 16.dp, Modifier.fillMaxSize(), wide = true)
+                        Destination.Study -> StudyScreen(vm, 16.dp, Modifier.fillMaxSize(), wide = true)
+                        Destination.Galaxy -> GalaxyScreen(vm, 0.dp, Modifier.fillMaxSize())
+                        Destination.Settings -> SettingsScreen(vm, 16.dp, Modifier.fillMaxSize(), twoColumns = true)
+                    }
                 }
-                Destination.Stream -> StreamScreen(vm, 16.dp, Modifier.weight(1f), wide = true)
-                Destination.Study -> StudyScreen(vm, 16.dp, Modifier.weight(1f), wide = true)
-                Destination.Galaxy -> GalaxyScreen(vm, 0.dp, Modifier.weight(1f))
-                Destination.Settings -> SettingsScreen(vm, 16.dp, Modifier.weight(1f), twoColumns = true)
             }
         }
     }
@@ -497,6 +539,7 @@ private fun TabletVideoContent(
     actions: LibraryActions,
     foldersFirst: Boolean,
     onToggleFullscreen: () -> Unit,
+    onPlayerPlaced: (Rect) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showComments by remember { mutableStateOf(false) }
@@ -545,13 +588,13 @@ private fun TabletVideoContent(
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                AmbientGlow(vm, outward = true, Modifier.matchParentSize())
                 VideoPlayerBox(
                     vm = vm,
                     fullscreen = false,
                     onToggleFullscreen = onToggleFullscreen,
                     modifier = Modifier
                         .fillMaxSize()
+                        .onGloballyPositioned { onPlayerPlaced(it.boundsInRoot()) }
                         .clip(RoundedCornerShape(22.dp)),
                 )
             }

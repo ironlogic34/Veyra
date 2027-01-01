@@ -46,7 +46,16 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.mutableStateMapOf
+import com.ironlogic.veyra.data.MotionStyle
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -94,7 +103,8 @@ fun FloatingDock(
             horizontalArrangement = Arrangement.spacedBy(if (tight) 2.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Destination.entries.forEach { dest ->
+            // The galaxy needs a big screen, so the phone leaves it out.
+            Destination.entries.filter { it != Destination.Galaxy }.forEach { dest ->
                 if (dest == Destination.Settings) {
                     IconTap(
                         VIcon.Search,
@@ -145,7 +155,10 @@ private fun DockItem(dest: Destination, selected: Boolean, tight: Boolean, onCli
     }
 }
 
-/** Tablet navigation: slim vertical rail. The menu button at the bottom expands it to show labels. */
+/**
+ * Tablet navigation: a full-height rail with the places spread along it. One bright pill marks where
+ * you are and pours itself over to where you go. The button at the bottom expands it to show labels.
+ */
 @Composable
 fun SideRail(
     selected: Destination,
@@ -162,6 +175,27 @@ fun SideRail(
         animationSpec = Motion.spatial(),
         label = "railWidth",
     )
+    // Top and height of every place, measured, so the pill knows where to travel.
+    val places = remember { mutableStateMapOf<Destination, Pair<Float, Float>>() }
+    val top = remember { Animatable(0f) }
+    val bottom = remember { Animatable(0f) }
+    val target = places[selected]
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(target) {
+        val (y, height) = target ?: return@LaunchedEffect
+        if (!placed || Motion.style == MotionStyle.Minimal) {
+            placed = true
+            top.snapTo(y)
+            bottom.snapTo(y + height)
+            return@LaunchedEffect
+        }
+        // The front edge hurries and the back edge follows, so the pill stretches like a drop.
+        val down = y > top.value
+        launch { top.animateTo(y, spring(0.78f, if (down) 170f else 520f)) }
+        launch { bottom.animateTo(y + height, spring(0.78f, if (down) 520f else 170f)) }
+    }
+    val radius = LocalButtonRadius.current
+
     GlassSurface(
         modifier = modifier.width(width),
         shape = RoundedCornerShape(26.dp),
@@ -173,38 +207,60 @@ fun SideRail(
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Destination.entries.forEach { dest ->
-                if (dest == Destination.Settings) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .drawBehind {
+                        val height = bottom.value - top.value
+                        if (height <= 0f) return@drawBehind
+                        // Matches the shape of the items: radius 50 is a full pill.
+                        val corner = 48.dp.toPx() * (radius.coerceIn(0, 50) / 100f)
+                        drawRoundRect(
+                            brush = VeyraColors.accentHorizontal(),
+                            topLeft = Offset(0f, top.value),
+                            size = Size(size.width, height),
+                            cornerRadius = CornerRadius(corner, corner),
+                        )
+                    },
+                verticalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                Destination.entries.forEach { dest ->
+                    if (dest == Destination.Settings) {
+                        Box(
+                            Modifier.onGloballyPositioned {
+                                onSearchPlaced(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
+                            },
+                        ) {
+                            RailItem(
+                                icon = VIcon.Search,
+                                label = "Search",
+                                selected = false,
+                                expanded = expanded,
+                                onClick = onSearch,
+                            )
+                        }
+                    }
                     Box(
                         Modifier.onGloballyPositioned {
-                            onSearchPlaced(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
+                            val now = it.positionInParent().y to it.size.height.toFloat()
+                            if (places[dest] != now) places[dest] = now
                         },
                     ) {
                         RailItem(
-                            icon = VIcon.Search,
-                            label = "Search",
-                            selected = false,
-                            dimmed = false,
+                            icon = dest.icon,
+                            label = dest.label,
+                            selected = dest == selected,
                             expanded = expanded,
-                            onClick = onSearch,
+                            onClick = { onSelect(dest) },
                         )
                     }
                 }
-                RailItem(
-                    icon = dest.icon,
-                    label = dest.label,
-                    selected = dest == selected,
-                    dimmed = false,
-                    expanded = expanded,
-                    onClick = { onSelect(dest) },
-                )
             }
-            Spacer(Modifier.weight(1f))
             RailItem(
                 icon = VIcon.Menu,
                 label = if (expanded) "Collapse" else "Expand",
                 selected = false,
-                dimmed = false,
                 expanded = expanded,
                 onClick = onToggleExpand,
             )
@@ -217,29 +273,39 @@ private fun RailItem(
     icon: VIcon,
     label: String,
     selected: Boolean,
-    dimmed: Boolean,
     expanded: Boolean,
     onClick: () -> Unit,
 ) {
     val shape = buttonShape(LocalButtonRadius.current)
-    val tint = if (selected) VeyraColors.OnAccent else VeyraColors.TextPrimary
+    val tint by animateColorAsState(
+        if (selected) VeyraColors.OnAccent else VeyraColors.TextPrimary,
+        Motion.effects(),
+        label = "railTint",
+    )
+    val grow by animateFloatAsState(if (selected) 1.18f else 1f, Motion.spatial(), label = "railIcon")
+    // The selected item has no background of its own: the travelling pill is behind it.
+    val back by animateColorAsState(
+        Color.White.copy(alpha = if (selected) 0f else 0.06f),
+        Motion.effects(),
+        label = "railBack",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .alpha(if (dimmed) 0.4f else 1f)
             .veyraTouch(shape, onClick = onClick)
-            .then(
-                if (selected) {
-                    Modifier.background(VeyraColors.accentHorizontal(), shape)
-                } else {
-                    Modifier.background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.06f), shape)
-                },
-            )
+            .background(back, shape)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        VIconImage(icon, Modifier.size(24.dp), tint)
+        VIconImage(
+            icon,
+            Modifier.size(24.dp).graphicsLayer {
+                scaleX = grow
+                scaleY = grow
+            },
+            tint,
+        )
         if (expanded) {
             Spacer(Modifier.width(12.dp))
             Text(

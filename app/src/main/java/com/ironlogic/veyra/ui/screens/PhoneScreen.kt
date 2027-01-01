@@ -48,6 +48,15 @@ import com.ironlogic.veyra.ui.nav.FloatingDock
 import com.ironlogic.veyra.ui.nav.Route
 import com.ironlogic.veyra.ui.theme.VeyraColors
 import java.time.LocalTime
+import com.ironlogic.veyra.ui.theme.Motion
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
 
 /**
  * The portrait phone design, separate from the tablet one: everything reachable with a thumb.
@@ -62,13 +71,27 @@ fun PhoneScreen(
 ) {
     val bottomSpace = if (vm.music.current != null) 170.dp else 96.dp
     Box(modifier.fillMaxSize()) {
-        when (vm.destination) {
-            Destination.Video -> PhoneVideo(vm, actions, bottomSpace)
-            Destination.Music -> MusicScreen(vm, actions, bottomSpace)
-            Destination.Stream -> StreamScreen(vm, bottomSpace)
-            Destination.Study -> StudyScreen(vm, bottomSpace)
-            Destination.Galaxy -> GalaxyScreen(vm, bottomSpace)
-            Destination.Settings -> SettingsScreen(vm, bottomSpace)
+        // The phone has no galaxy; coming from the tablet layout lands on Video instead.
+        LaunchedEffect(vm.destination) {
+            if (vm.destination == Destination.Galaxy) vm.destination = Destination.Video
+        }
+        AnimatedContent(
+            targetState = if (vm.destination == Destination.Galaxy) Destination.Video else vm.destination,
+            transitionSpec = {
+                val way = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                (slideInHorizontally(Motion.spatial()) { way * it / 5 } + fadeIn(Motion.effects()))
+                    .togetherWith(slideOutHorizontally(Motion.spatial()) { -way * it / 7 } + fadeOut(tween(120)))
+            },
+            label = "phoneTab",
+            modifier = Modifier.fillMaxSize(),
+        ) { shown ->
+            when (shown) {
+                Destination.Music -> MusicScreen(vm, actions, bottomSpace)
+                Destination.Stream -> StreamScreen(vm, bottomSpace)
+                Destination.Study -> StudyScreen(vm, bottomSpace)
+                Destination.Settings -> SettingsScreen(vm, bottomSpace)
+                Destination.Video, Destination.Galaxy -> PhoneVideo(vm, actions, bottomSpace)
+            }
         }
         Column(
             modifier = Modifier

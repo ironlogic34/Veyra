@@ -1,5 +1,9 @@
 package com.ironlogic.veyra
 
+import com.ironlogic.veyra.data.VaultStore
+import com.ironlogic.veyra.data.VaultEntry
+import com.ironlogic.veyra.data.moveVideoData
+import com.ironlogic.veyra.stream.Transfers
 import android.app.RecoverableSecurityException
 import android.provider.DocumentsContract
 import com.ironlogic.veyra.data.DrawStroke
@@ -202,6 +206,8 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- library ----------------------------------------------------------------------------
     private var allVideos by mutableStateOf<List<VideoItem>>(emptyList())
+    // Above init, like everything the startup code touches.
+    val vault = VaultStore(app)
     /** The library as every screen sees it: without what is in the vault. */
     val videos: List<VideoItem> by derivedStateOf {
         val hidden = settings.vaultIds
@@ -261,6 +267,8 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         // The colour and motion systems read the settings directly, so they stay live.
         VeyraColors.settings = settings
         Motion.settings = settings
+        // Whatever the vault holds stays hidden, even if older settings were restored.
+        settings.vaultIds = settings.vaultIds + vault.entries.map { it.id.toString() }
 
         viewModelScope.launch {
             while (true) {
@@ -1072,7 +1080,12 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     private val knocks = ArrayList<Long>()
 
     val vaultVideos: List<VideoItem>
-        get() = settings.vaultIds.let { hidden -> allVideos.filter { it.id.toString() in hidden } }
+        get() {
+            val kept = vault.entries.map { vault.item(it) }
+            val ids = kept.mapTo(HashSet()) { it.id }
+            val hidden = settings.vaultIds
+            return kept + allVideos.filter { it.id !in ids && it.id.toString() in hidden }
+        }
 
     fun knock() {
         knocks.add(SystemClock.elapsedRealtime())
@@ -1099,18 +1112,98 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Only videos Android's media library knows, on Android 11+, can be moved out of sight. */
+    private fun canMove(item: VideoItem): Boolean = Build.VERSION.SDK_INT >= 30 && isMediaStoreVideo(item)
+
     fun hideInVault(item: VideoItem) {
         player.forget(item.id)
         settings.vaultIds = settings.vaultIds + item.id.toString()
         if (detailsItem?.id == item.id) detailsItem = null
         refreshContinue()
-        showMessage("Hidden in the vault")
+        if (canMove(item)) moveToVault(item)
+        else showMessage("Hidden inside Veyra only. This file cannot be moved")
+    }
+
+    /** Copies the file into Veyra's private storage, then asks Android to remove the original. */
+    fun moveToVault(item: VideoItem) {
+        val kept = vault.entry(item.id)
+        if (kept != null) {
+            askRemoveOriginal(kept)
+            return
+        }
+        val original = allVideos.firstOrNull { it.id == item.id } ?: return
+        val started = Transfers.start(
+            getApplication<Application>(), "vault:${item.id}", item.title,
+            { progress -> vault.copyIn(original, progress) },
+        ) { result ->
+            result.onSuccess {
+                vault.put(it)
+                askRemoveOriginal(it)
+            }.onFailure {
+                showMessage("Could not copy it. Hidden inside Veyra only")
+            }
+        }
+        if (started) showMessage("Moving to the vault. Allow Android to delete the original")
+    }
+
+    private fun askRemoveOriginal(entry: VaultEntry) {
+        if (Build.VERSION.SDK_INT < 30 || entry.moved) return
+        // One system question at a time.
+        if (pendingWrite != null) {
+            showMessage("Copied. Open the vault to finish hiding it")
+            return
+        }
+        runCatching {
+            pendingWrite = { allowed ->
+                if (allowed) {
+                    vault.put(entry.copy(moved = true))
+                    allVideos = allVideos.filter { it.id != entry.id }
+                    refreshContinue()
+                    showMessage("In the vault. Other apps cannot see it now")
+                } else {
+                    showMessage("Original kept, so other apps can still see it")
+                }
+            }
+            writeRequest = MediaStore.createDeleteRequest(
+                getApplication<Application>().contentResolver,
+                listOf(Uri.parse(entry.original)),
+            ).intentSender
+        }.onFailure {
+            pendingWrite = null
+            showMessage("Original kept, so other apps can still see it")
+        }
     }
 
     fun takeOutOfVault(item: VideoItem) {
-        settings.vaultIds = settings.vaultIds - item.id.toString()
-        refreshContinue()
-        showMessage("Back in the library")
+        player.forget(item.id)
+        val entry = vault.entry(item.id)
+        if (entry == null) {
+            settings.vaultIds = settings.vaultIds - item.id.toString()
+            refreshContinue()
+            showMessage("Back in the library")
+            return
+        }
+        val app = getApplication<Application>()
+        Transfers.start(
+            app, "unvault:${entry.id}", entry.title,
+            { progress ->
+                // If the original was never removed there is nothing to copy back.
+                if (!entry.moved && vault.originalExists(entry)) entry.id else vault.copyOut(entry, progress)
+            },
+        ) { result ->
+            result.onSuccess { id ->
+                if (id != entry.id) {
+                    moveVideoData(app, entry.id, id)
+                    study.moveVideo(entry.id, id)
+                }
+                vault.discard(entry)
+                settings.vaultIds = settings.vaultIds - entry.id.toString()
+                loadLibrary()
+                showMessage("Back in the library")
+            }.onFailure {
+                showMessage("Could not take it out. It is still safe in the vault")
+            }
+        }
     }
 
     // ---- God mode -------------------------------------------------------------------------------

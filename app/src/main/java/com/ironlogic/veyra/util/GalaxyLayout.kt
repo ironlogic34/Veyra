@@ -10,7 +10,8 @@ import kotlin.math.sqrt
 /** One file to place in the galaxy. [key] is unique; [folder] is a path such as "Movies/Anime". */
 data class GalaxyFile(val key: String, val title: String, val folder: String, val audio: Boolean)
 
-data class GalaxyStar(val file: GalaxyFile, val x: Float, val y: Float)
+/** [cluster] is the index of the system the star circles. */
+data class GalaxyStar(val file: GalaxyFile, val x: Float, val y: Float, val cluster: Int = 0)
 
 /** A folder: its centre, the radius of everything inside it, and where its parent sits. */
 data class GalaxyCluster(
@@ -21,6 +22,8 @@ data class GalaxyCluster(
     val parentX: Float,
     val parentY: Float,
     val depth: Int,
+    /** Index of the system this one circles; -1 for the centre. A parent always comes first. */
+    val parent: Int = -1,
 )
 
 data class Galaxy(val stars: List<GalaxyStar>, val clusters: List<GalaxyCluster>, val radius: Float)
@@ -55,7 +58,7 @@ object GalaxyLayout {
         measure(root)
         val stars = ArrayList<GalaxyStar>()
         val clusters = ArrayList<GalaxyCluster>()
-        place(root, 0f, 0f, 0f, 0f, 0, stars, clusters)
+        place(root, 0f, 0f, 0f, 0f, 0, -1, stars, clusters)
         return Galaxy(stars, clusters, root.radius)
     }
 
@@ -91,15 +94,17 @@ object GalaxyLayout {
         parentX: Float,
         parentY: Float,
         depth: Int,
+        parent: Int,
         stars: MutableList<GalaxyStar>,
         clusters: MutableList<GalaxyCluster>,
     ) {
-        clusters.add(GalaxyCluster(node.path, x, y, node.radius, parentX, parentY, depth))
+        val index = clusters.size
+        clusters.add(GalaxyCluster(node.path, x, y, node.radius, parentX, parentY, depth, parent))
         node.files.forEachIndexed { i, file ->
             // A sunflower spiral keeps neighbours evenly apart.
             val r = SPACING * sqrt(i + 1f)
             val a = i * GOLDEN
-            stars.add(GalaxyStar(file, x + r * cos(a), y + r * sin(a)))
+            stars.add(GalaxyStar(file, x + r * cos(a), y + r * sin(a), index))
         }
         val kids = node.children.values.toList()
         if (kids.isEmpty()) return
@@ -112,7 +117,7 @@ object GalaxyLayout {
                 child,
                 x + (node.orbit * cos(angle)).toFloat(),
                 y + (node.orbit * sin(angle)).toFloat(),
-                x, y, depth + 1, stars, clusters,
+                x, y, depth + 1, index, stars, clusters,
             )
             angle += half + spare
         }

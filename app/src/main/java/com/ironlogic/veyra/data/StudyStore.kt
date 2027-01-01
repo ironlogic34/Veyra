@@ -74,6 +74,23 @@ class StudyStore(context: Context, private val myUid: String) {
         store()
     }
 
+    /** A file of this device got a new id (it came back from the vault): its study things follow. */
+    fun moveVideo(from: Long, to: Long) {
+        val now = System.currentTimeMillis()
+        fun mine(owner: String) = owner.isEmpty() || owner == myUid
+        // The old lecture record is kept as deleted, so that paired devices drop it too.
+        allLectures = allLectures.flatMap {
+            if (it.videoId != from || it.deleted || !mine(it.owner)) listOf(it) else listOf(
+                it.copy(deleted = true, updatedAt = now),
+                it.copy(videoId = to, mediaId = to, updatedAt = now),
+            )
+        }
+        allPins = allPins.map {
+            if (it.videoId != from || !mine(it.owner)) it else it.copy(videoId = to, mediaId = to, updatedAt = now)
+        }
+        store()
+    }
+
     /** Takes a video out of Study. Its pins stay; they belong to the video. */
     fun removeLecture(videoId: Long) {
         val now = System.currentTimeMillis()

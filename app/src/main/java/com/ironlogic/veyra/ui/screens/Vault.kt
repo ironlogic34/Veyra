@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ironlogic.veyra.VeyraViewModel
 import com.ironlogic.veyra.data.VideoItem
+import com.ironlogic.veyra.stream.Transfers
 import com.ironlogic.veyra.ui.components.IconTap
 import com.ironlogic.veyra.ui.components.VIcon
 import com.ironlogic.veyra.ui.components.VeyraChip
@@ -53,10 +55,17 @@ fun VaultScreen(vm: VeyraViewModel, onPlay: (VideoItem, List<VideoItem>) -> Unit
             IconTap(VIcon.Close, { vm.closeVault() })
         }
         Text(
-            "Hidden inside Veyra only. Other apps on this device can still see the files.",
+            "Moved files live only inside Veyra. Before uninstalling, take them out, or tick \"Keep app data\".",
             color = VeyraColors.TextMuted,
             fontSize = 12.sp,
         )
+        if (Transfers.current?.contains("vault:") == true) {
+            Text(
+                "Copying ${Transfers.title}: ${Transfers.percent}%",
+                color = VeyraColors.Violet,
+                fontSize = 13.sp,
+            )
+        }
         if (list.isEmpty()) {
             Text(
                 "Empty. Use \"Hide in vault\" in a video's 3-dot menu.",
@@ -73,7 +82,16 @@ fun VaultScreen(vm: VeyraViewModel, onPlay: (VideoItem, List<VideoItem>) -> Unit
                         progress = vm.progressOf(item),
                         onClick = { onPlay(item, list) },
                     )
-                    VeyraChip("Take out", { vm.takeOutOfVault(item) })
+                    val moved = vm.vault.entry(item.id)?.moved == true
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!moved) {
+                            Text("Other apps can still see it", color = VeyraColors.Pink, fontSize = 11.sp)
+                            Spacer(Modifier.width(8.dp))
+                            VeyraChip("Hide from them too", { vm.moveToVault(item) })
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        VeyraChip("Take out", { vm.takeOutOfVault(item) })
+                    }
                 }
             }
         }
