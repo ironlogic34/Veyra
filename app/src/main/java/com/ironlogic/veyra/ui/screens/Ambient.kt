@@ -56,7 +56,7 @@ internal fun AmbientSampler(vm: VeyraViewModel, view: () -> PlayerView?) {
             while (playing || attempts < 10) {
                 val texture = view()?.videoSurfaceView as? TextureView
                 if (texture != null && texture.isAvailable) {
-                    val frame = texture.getBitmap(bitmap)
+                    val frame = runCatching { texture.getBitmap(bitmap) }.getOrNull()
                     if (frame != null) {
                         bitmap.getPixels(pixels, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
                         val colors = vivid(pixels, invert)
