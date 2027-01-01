@@ -352,10 +352,7 @@ fun VideoPlayerBox(
         }
 
         AmbientSampler(vm) { viewRef[0] }
-        val glow = animatedAmbient(vm)
-        if (settings.ambientGlow && !vm.inPip) {
-            Box(Modifier.fillMaxSize().ambientInside(glow, settings.ambientStrength, settings.ambientSpread))
-        }
+        AmbientGlow(vm, outward = false, Modifier.fillMaxSize())
         val frame = if (settings.ambientGlow && settings.ambientFrame && fullscreenOrPage && !vm.inPip) 0.88f else 1f
 
         AndroidView(

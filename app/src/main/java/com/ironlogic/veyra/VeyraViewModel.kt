@@ -1314,7 +1314,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     fun onAppStopped() {
         appVisible = false
         // Leaving the app locks the vault again.
-        if (!inPip) closeVault()
+        if (!inPip && !pickingFile) closeVault()
         if (!settings.backgroundPlay && !inPip) {
             player.pause()
         } else {

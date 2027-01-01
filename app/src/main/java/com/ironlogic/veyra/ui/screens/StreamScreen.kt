@@ -434,13 +434,13 @@ private fun RemoteLibrary(vm: VeyraViewModel, peer: Peer, bottomPadding: Dp, mod
                     }
                 }
                 items(group, key = { it.key }) { item ->
+                    val copying = DeviceSaver.saving == item.key
                     val facts = buildList {
                         if (item.durationMs > 0) add(Format.time(item.durationMs))
                         if (item.sizeBytes > 0) add(Format.size(item.sizeBytes))
                         if (searching) add(item.folder)
+                        if (copying) add("Saving ${DeviceSaver.percent}%")
                     }
-                    val copying = DeviceSaver.saving == item.key
-                    if (copying) facts.add("Saving ${DeviceSaver.percent}%")
                     RemoteRow(
                         icon = if (item.isAudio) VIcon.Music else VIcon.Play,
                         title = item.title,

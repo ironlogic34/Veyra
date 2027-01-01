@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.view.TextureView
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -89,7 +90,7 @@ private fun average(pixels: IntArray, xs: IntRange, ys: IntRange, invert: Boolea
 
 /** The colours slide into each other slowly, like light in a thick liquid. */
 @Composable
-internal fun animatedAmbient(vm: VeyraViewModel): List<State<Color>> {
+private fun animatedAmbient(vm: VeyraViewModel): List<State<Color>> {
     val c = vm.ambient
     return listOf(c.left, c.top, c.right, c.bottom).map {
         animateColorAsState(it, tween(700), label = "ambient")
@@ -123,9 +124,24 @@ private fun DrawScope.edgeLight(colors: List<State<Color>>, strength: Float, rea
 }
 
 /** Behind the picture: fills the black bars with the picture's own colours. */
-internal fun Modifier.ambientInside(colors: List<State<Color>>, strength: Float, spread: Float): Modifier =
+private fun Modifier.ambientInside(colors: List<State<Color>>, strength: Float, spread: Float): Modifier =
     drawBehind { edgeLight(colors, strength, max(size.width, size.height) * (0.12f + 0.38f * spread), false) }
 
 /** Around the tablet's player frame. */
-internal fun Modifier.ambientOutside(colors: List<State<Color>>, strength: Float, spread: Float): Modifier =
+private fun Modifier.ambientOutside(colors: List<State<Color>>, strength: Float, spread: Float): Modifier =
     drawBehind { edgeLight(colors, strength, (16f + 64f * spread).dp.toPx(), true) }
+
+/** The glow as its own piece: [outward] around the box it fills, otherwise inside it. */
+@Composable
+internal fun AmbientGlow(vm: VeyraViewModel, outward: Boolean, modifier: Modifier) {
+    val settings = vm.settings
+    if (!settings.ambientGlow || vm.inPip) return
+    val colors = animatedAmbient(vm)
+    Box(
+        if (outward) {
+            modifier.ambientOutside(colors, settings.ambientStrength, settings.ambientSpread)
+        } else {
+            modifier.ambientInside(colors, settings.ambientStrength, settings.ambientSpread)
+        },
+    )
+}

@@ -119,7 +119,7 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
             Canvas(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(showRemote) {
+                    .pointerInput(showRemote, width, height) {
                         detectTransformGestures { centroid, move, factor, _ ->
                             val old = if (zoom > 0f) zoom else latestFit
                             val next = (old * factor).coerceIn(latestFit * 0.6f, 6f)
@@ -142,7 +142,7 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
                             val cluster = latest.clusters
                                 .filter { hypot(it.x - world.x, it.y - world.y) <= it.radius }
                                 .minByOrNull { it.radius } ?: return@detectTapGestures
-                            val target = (min(width, height) / (cluster.radius * 2.3f)).coerceIn(latestFit, 2.5f)
+                            val target = (min(width, height) / (cluster.radius * 2.3f)).coerceIn(min(latestFit, 2.5f), 2.5f)
                             val from = s
                             val fromPan = pan
                             val toPan = Offset(-cluster.x * target, -cluster.y * target)

@@ -342,7 +342,7 @@ class HostServer(private val context: Context) {
         return when (key.firstOrNull()) {
             // Adding a video to Study shares that one file with paired devices, unless it is private.
             'v' -> videos.firstOrNull {
-                it.id == id && (!onlyShared || ("${it.id}" !in core.settings.vaultIds && it.shareable && (it.folder in folders || isStudyFile(key)))))
+                it.id == id && (!onlyShared || ("${it.id}" !in core.settings.vaultIds && it.shareable && (it.folder in folders || isStudyFile(key))))
             }?.uri
             'a' -> tracks.firstOrNull { it.id == id && (!onlyShared || it.folder in folders) }?.uri
             else -> null

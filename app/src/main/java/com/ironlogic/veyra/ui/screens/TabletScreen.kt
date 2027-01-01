@@ -540,19 +540,12 @@ private fun TabletVideoContent(
 
         // Player column.
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val glow = animatedAmbient(vm)
             Box(
                 Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .then(
-                        if (settings.ambientGlow) {
-                            Modifier.ambientOutside(glow, settings.ambientStrength, settings.ambientSpread)
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    .fillMaxWidth(),
             ) {
+                AmbientGlow(vm, outward = true, Modifier.matchParentSize())
                 VideoPlayerBox(
                     vm = vm,
                     fullscreen = false,

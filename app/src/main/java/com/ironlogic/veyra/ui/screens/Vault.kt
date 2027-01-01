@@ -28,15 +28,14 @@ import com.ironlogic.veyra.data.VideoItem
 import com.ironlogic.veyra.ui.components.IconTap
 import com.ironlogic.veyra.ui.components.VIcon
 import com.ironlogic.veyra.ui.components.VeyraChip
+import com.ironlogic.veyra.ui.nav.Route
 import com.ironlogic.veyra.ui.theme.VeyraColors
 
 /** The hidden videos. Only reachable with the knock and your screen lock. */
 @Composable
 fun VaultScreen(vm: VeyraViewModel, onPlay: (VideoItem, List<VideoItem>) -> Unit) {
-    // While one of its videos plays, the vault steps aside; back on the library it shows again.
-    val playingOne = vm.player.current?.id.toString() in vm.settings.vaultIds
-    if (!vm.vaultOpen || vm.fullscreen || vm.inPip) return
-    if (playingOne && vm.stack.size > 1) return
+    // While one of its videos plays (full screen or the player page), the vault steps aside.
+    if (!vm.vaultOpen || vm.fullscreen || vm.inPip || vm.stack.last() == Route.Player) return
     val list = vm.vaultVideos
     BackHandler { vm.closeVault() }
     Column(

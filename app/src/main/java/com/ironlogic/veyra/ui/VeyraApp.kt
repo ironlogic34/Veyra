@@ -356,8 +356,8 @@ fun VeyraApp(vm: VeyraViewModel) {
 
             VaultScreen(vm) { item, queue ->
                 vm.playVideo(item, queue)
-                vm.destination = Destination.Video
-                if (!useTabletLayout && vm.stack.last() != Route.Player) vm.push(Route.Player)
+                if (useTabletLayout) vm.fullscreen = true
+                else if (vm.stack.last() != Route.Player) vm.push(Route.Player)
             }
             GodConsole(vm)
 
