@@ -102,7 +102,7 @@ fun PhoneScreen(
         ) {
             MiniPlayer(vm, Modifier.padding(horizontal = 12.dp))
             FloatingDock(
-                selected = vm.destination,
+                selected = if (vm.destination == Destination.Galaxy) Destination.Video else vm.destination,
                 onSelect = { vm.destination = it },
                 onSearch = { vm.searchOpen = true },
                 onSearchPlaced = { vm.searchAnchor = it },
