@@ -44,9 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -176,6 +173,7 @@ fun TabletScreen(
                 }
                 Destination.Stream -> StreamScreen(vm, 16.dp, Modifier.weight(1f), wide = true)
                 Destination.Study -> StudyScreen(vm, 16.dp, Modifier.weight(1f), wide = true)
+                Destination.Galaxy -> GalaxyScreen(vm, 0.dp, Modifier.weight(1f))
                 Destination.Settings -> SettingsScreen(vm, 16.dp, Modifier.weight(1f), twoColumns = true)
             }
         }
@@ -542,11 +540,18 @@ private fun TabletVideoContent(
 
         // Player column.
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val glow = animatedAmbient(vm)
             Box(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .ambientGlow(settings.ambientGlow),
+                    .then(
+                        if (settings.ambientGlow) {
+                            Modifier.ambientOutside(glow, settings.ambientStrength, settings.ambientSpread)
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 VideoPlayerBox(
                     vm = vm,
@@ -592,7 +597,7 @@ private fun TabletVideoContent(
                     ) {
                         InversionPill(vm, Modifier.fillMaxHeight().width(190.dp))
                         CustomOptions(vm, Modifier.weight(1f).fillMaxHeight())
-                        VeyraBrand()
+                        VeyraBrand(onTap = vm::knock)
                     }
                 }
             }
@@ -877,22 +882,3 @@ private fun CustomOptions(vm: VeyraViewModel, modifier: Modifier) {
     }
     if (picking) CustomButtonsDialog(vm) { picking = false }
 }
-
-/** A soft accent light spilling out around the player frame (Settings > Appearance). */
-private fun Modifier.ambientGlow(enabled: Boolean): Modifier =
-    if (!enabled) {
-        this
-    } else {
-        drawBehind {
-            val spread = 40.dp.toPx()
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(VeyraColors.Violet.copy(alpha = 0.28f), Color.Transparent),
-                    center = center,
-                    radius = size.maxDimension * 0.62f,
-                ),
-                topLeft = Offset(-spread, -spread),
-                size = Size(size.width + spread * 2, size.height + spread * 2),
-            )
-        }
-    }

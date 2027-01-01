@@ -16,6 +16,9 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.animation.core.animateDpAsState
 import androidx.activity.result.IntentSenderRequest
 import android.app.Activity
+import android.app.KeyguardManager
+import com.ironlogic.veyra.ui.screens.VaultScreen
+import com.ironlogic.veyra.ui.screens.GodConsole
 import com.ironlogic.veyra.ui.screens.NowPlaying
 import com.ironlogic.veyra.ui.screens.MusicDialogs
 import com.ironlogic.veyra.ui.screens.CastDialog
@@ -206,6 +209,24 @@ fun VeyraApp(vm: VeyraViewModel) {
         writeLauncher.launch(IntentSenderRequest.Builder(request).build())
     }
 
+    // The vault asks for the same fingerprint or PIN that unlocks the phone.
+    val vaultLock = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == Activity.RESULT_OK) vm.openVault() else vm.vaultAsked = false
+    }
+    LaunchedEffect(vm.vaultAsked) {
+        if (!vm.vaultAsked) return@LaunchedEffect
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        @Suppress("DEPRECATION")
+        val ask = keyguard?.createConfirmDeviceCredentialIntent("Veyra vault", "Confirm it is you")
+        if (ask == null) {
+            vm.openVault()
+            vm.showMessage("No screen lock is set, so only the knock protects the vault")
+        } else {
+            vm.pickingFile = true
+            vaultLock.launch(ask)
+        }
+    }
+
     var splashDone by rememberSaveable { mutableStateOf(Motion.splash == SplashStyle.Off) }
 
     val liquid = vm.settings.backgroundStyle == BackgroundStyle.Liquid
@@ -332,6 +353,13 @@ fun VeyraApp(vm: VeyraViewModel) {
                         .padding(horizontal = 18.dp, vertical = 10.dp),
                 )
             }
+
+            VaultScreen(vm) { item, queue ->
+                vm.playVideo(item, queue)
+                vm.destination = Destination.Video
+                if (!useTabletLayout && vm.stack.last() != Route.Player) vm.push(Route.Player)
+            }
+            GodConsole(vm)
 
             if (!splashDone) SplashOverlay { splashDone = true }
         }

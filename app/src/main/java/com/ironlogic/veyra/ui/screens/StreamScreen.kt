@@ -1,5 +1,6 @@
 package com.ironlogic.veyra.ui.screens
 
+import com.ironlogic.veyra.stream.DeviceSaver
 import com.ironlogic.veyra.data.MediaKind
 import com.ironlogic.veyra.data.SortKey
 import com.ironlogic.veyra.stream.RemoteItem
@@ -351,6 +352,7 @@ private fun DeviceRow(name: String, detail: String, onClick: () -> Unit, trailin
 private fun RemoteLibrary(vm: VeyraViewModel, peer: Peer, bottomPadding: Dp, modifier: Modifier) {
     val stream = vm.stream
     val settings = vm.settings
+    val context = LocalContext.current
     var query by remember(peer.name) { mutableStateOf("") }
     val kind = settings.remoteKind
     val all = stream.remoteItems
@@ -437,10 +439,22 @@ private fun RemoteLibrary(vm: VeyraViewModel, peer: Peer, bottomPadding: Dp, mod
                         if (item.sizeBytes > 0) add(Format.size(item.sizeBytes))
                         if (searching) add(item.folder)
                     }
+                    val copying = DeviceSaver.saving == item.key
+                    if (copying) facts.add("Saving ${DeviceSaver.percent}%")
                     RemoteRow(
                         icon = if (item.isAudio) VIcon.Music else VIcon.Play,
                         title = item.title,
                         detail = facts.joinToString(" · "),
+                        trailing = {
+                            IconTap(
+                                if (copying) VIcon.Close else VIcon.Download,
+                                {
+                                    if (copying) DeviceSaver.cancel()
+                                    else DeviceSaver.save(context, peer, item, vm::showMessage)
+                                },
+                                size = 40.dp,
+                            )
+                        },
                     ) { stream.playItem(item, group) }
                 }
             }
@@ -449,7 +463,13 @@ private fun RemoteLibrary(vm: VeyraViewModel, peer: Peer, bottomPadding: Dp, mod
 }
 
 @Composable
-private fun RemoteRow(icon: VIcon, title: String, detail: String, onClick: () -> Unit) {
+private fun RemoteRow(
+    icon: VIcon,
+    title: String,
+    detail: String,
+    trailing: @Composable () -> Unit = {},
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -464,6 +484,7 @@ private fun RemoteRow(icon: VIcon, title: String, detail: String, onClick: () ->
             Text(title, color = VeyraColors.TextPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (detail.isNotEmpty()) Text(detail, color = VeyraColors.TextMuted, fontSize = 12.sp)
         }
+        trailing()
     }
 }
 

@@ -342,7 +342,7 @@ class HostServer(private val context: Context) {
         return when (key.firstOrNull()) {
             // Adding a video to Study shares that one file with paired devices, unless it is private.
             'v' -> videos.firstOrNull {
-                it.id == id && (!onlyShared || (it.shareable && (it.folder in folders || isStudyFile(key))))
+                it.id == id && (!onlyShared || ("${it.id}" !in core.settings.vaultIds && it.shareable && (it.folder in folders || isStudyFile(key)))))
             }?.uri
             'a' -> tracks.firstOrNull { it.id == id && (!onlyShared || it.folder in folders) }?.uri
             else -> null
@@ -361,7 +361,7 @@ class HostServer(private val context: Context) {
                     .put("duration", duration).put("size", size).put("added", added),
             )
         }
-        videos.filter { it.folder in folders && it.shareable }.forEach { add("v${it.id}", it.title, it.folder, it.durationMs, it.sizeBytes, it.dateAddedSec) }
+        videos.filter { it.folder in folders && it.shareable && "${it.id}" !in core.settings.vaultIds }.forEach { add("v${it.id}", it.title, it.folder, it.durationMs, it.sizeBytes, it.dateAddedSec) }
         tracks.filter { it.folder in folders }.forEach { add("a${it.id}", it.title, it.folder, it.durationMs, it.sizeBytes, it.dateAddedSec) }
         return JSONObject().put("name", core.settings.deviceName).put("items", items)
     }

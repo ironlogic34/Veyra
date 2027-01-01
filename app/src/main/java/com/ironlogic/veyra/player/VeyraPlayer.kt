@@ -20,7 +20,9 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import com.ironlogic.veyra.data.HeatStore
 import com.ironlogic.veyra.data.ProgressStore
+import com.ironlogic.veyra.util.Heat
 import com.ironlogic.veyra.data.SubtitleStore
 import com.ironlogic.veyra.data.TrackOption
 import com.ironlogic.veyra.data.VideoItem
@@ -47,6 +49,59 @@ class VeyraPlayer(
 ) {
     private val app = context.applicationContext
     private val subs = SubtitleStore(app)
+    private val heatStore = HeatStore(app)
+
+    /** Ghost mode: what you watch leaves no history, statistics or heat. */
+    var ghost by mutableStateOf(false)
+        private set
+    /** Videos watched (partly) as a ghost; they stay unrecorded until played again normally. */
+    private val unrecorded = HashSet<Long>()
+    /** Videos that never leave a trace (the vault). */
+    var isHidden: (Long) -> Boolean = { false }
+
+    /** How often each part of the current video has been played. */
+    var heat by mutableStateOf(IntArray(Heat.BUCKETS))
+        private set
+    private var heatId: Long? = null
+    private var heatBucket = -1
+    private var heatDirty = false
+
+    fun records(id: Long): Boolean = !ghost && id !in unrecorded && !isHidden(id)
+
+    fun switchGhost(on: Boolean) {
+        if (on) {
+            saveProgress() // what was watched before still counts
+            current?.let { unrecorded.add(it.id) }
+        }
+        ghost = on
+    }
+
+    private fun began(id: Long) {
+        if (ghost) unrecorded.add(id) else unrecorded.remove(id)
+    }
+
+    private fun loadHeat(id: Long) {
+        if (heatId == id) return
+        saveHeat()
+        heatId = id
+        heatBucket = -1
+        heat = heatStore.load(id)
+    }
+
+    private fun saveHeat() {
+        val id = heatId ?: return
+        if (heatDirty) heatStore.save(id, heat)
+        heatDirty = false
+    }
+
+    private fun countHeat(id: Long) {
+        loadHeat(id)
+        val bucket = Heat.bucket(exo.currentPosition, exo.duration)
+        if (bucket < 0 || bucket == heatBucket) return
+        heatBucket = bucket
+        heat = heat.copyOf().also { it[bucket]++ }
+        heatDirty = true
+    }
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     val exo: ExoPlayer = ExoPlayer.Builder(app).build().apply {
@@ -169,13 +224,17 @@ class VeyraPlayer(
                 if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) {
                     val oldId = oldPosition.mediaItem?.mediaId?.toLongOrNull()
                     val old = queue.firstOrNull { it.id == oldId }
-                    if (old != null) progress.save(old.id, oldPosition.positionMs, old.durationMs)
+                    if (old != null && records(old.id)) progress.save(old.id, oldPosition.positionMs, old.durationMs)
                 }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val item = queue.firstOrNull { it.id.toString() == mediaItem?.mediaId } ?: return
-                if (current?.id != item.id) loadSubtitles(item)
+                if (current?.id != item.id) {
+                    loadSubtitles(item)
+                    began(item.id)
+                    loadHeat(item.id)
+                }
                 current = item
                 durationMs = if (exo.duration > 0) exo.duration else item.durationMs
                 // A fresh playlist already starts at the right position; Next/Previous/auto-advance
@@ -247,6 +306,9 @@ class VeyraPlayer(
         exo.prepare()
         exo.playWhenReady = true
         current = queue[index]
+        began(queue[index].id)
+        loadHeat(queue[index].id)
+        heatBucket = -1
         loadSubtitles(queue[index])
         durationMs = item.durationMs
         positionMs = start
@@ -308,6 +370,8 @@ class VeyraPlayer(
     }
 
     fun seekTo(ms: Long) {
+        // Going back counts as playing that part again.
+        if (ms < exo.currentPosition) heatBucket = -1
         exo.seekTo(ms.coerceAtLeast(0L))
         positionMs = ms.coerceAtLeast(0L)
     }
@@ -580,7 +644,11 @@ class VeyraPlayer(
         if (exo.duration > 0) durationMs = exo.duration
         if (exo.isPlaying) {
             val passed = (now - lastTickAt).coerceIn(0L, 1_000L)
-            if (audioOnly) stats.addListening(passed) else stats.add(passed)
+            val item = current
+            if (item != null && records(item.id)) {
+                if (audioOnly) stats.addListening(passed) else stats.add(passed)
+                countHeat(item.id)
+            }
             if (now - lastSaveAt > 5_000L) saveProgress()
             val a = loopA
             val b = loopB
@@ -595,11 +663,12 @@ class VeyraPlayer(
 
     fun saveProgress() {
         val item = current
-        if (item != null && exo.currentMediaItem != null) {
+        if (item != null && exo.currentMediaItem != null && records(item.id)) {
             val dur = if (exo.duration > 0) exo.duration else item.durationMs
             progress.save(item.id, exo.currentPosition, dur)
         }
         stats.flush()
+        saveHeat()
         lastSaveAt = SystemClock.elapsedRealtime()
     }
 

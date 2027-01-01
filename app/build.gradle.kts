@@ -19,8 +19,8 @@ android {
         applicationId = "com.ironlogic.veyra"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
     }
 
     // One fixed key, so that a new APK installs over the old one. The key file is never in the

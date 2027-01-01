@@ -55,6 +55,7 @@ import com.ironlogic.veyra.ui.components.VIcon
 import com.ironlogic.veyra.ui.components.VIconImage
 import com.ironlogic.veyra.ui.components.veyraTouch
 import com.ironlogic.veyra.ui.theme.VeyraColors
+import com.ironlogic.veyra.util.Format
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -186,18 +187,19 @@ private fun SearchContent(vm: VeyraViewModel, open: Boolean, onPlay: (VideoItem,
     val query = vm.searchQuery
     val videos = remember(query, vm.videos) { vm.searchVideos(query) }
     val folders = remember(query, vm.videos) { vm.searchFolders(query) }
+    val moments = remember(query, vm.videos, vm.study.pins) { vm.searchMoments(query) }
 
     SearchField(
         query,
         { vm.searchQuery = it },
-        "Search names, folders and tags",
+        "Search files, pins and comments",
         Modifier.fillMaxWidth().focusRequester(focus),
     )
     Text(
         when {
             query.isBlank() -> "Start typing. Try a name, a folder or a tag."
-            videos.isEmpty() && folders.isEmpty() -> "Nothing matches \"$query\"."
-            else -> "${videos.size} videos · ${folders.size} folders"
+            videos.isEmpty() && folders.isEmpty() && moments.isEmpty() -> "Nothing matches \"$query\"."
+            else -> "${videos.size} videos · ${folders.size} folders · ${moments.size} moments"
         },
         color = VeyraColors.TextMuted,
         fontSize = 12.sp,
@@ -220,6 +222,38 @@ private fun SearchContent(vm: VeyraViewModel, open: Boolean, onPlay: (VideoItem,
                     Text(path.substringAfterLast('/'), color = VeyraColors.TextPrimary, fontWeight = FontWeight.SemiBold)
                     Text(path, color = VeyraColors.TextMuted, fontSize = 11.sp)
                 }
+            }
+        }
+        items(moments, key = { "moment_${it.key}" }) { moment ->
+            val shape = RoundedCornerShape(16.dp)
+            Column(
+                Modifier
+                    .animateItem()
+                    .fillMaxWidth()
+                    .veyraTouch(shape, onClick = {
+                        val video = vm.videoById(moment.videoId)
+                        if (video == null) {
+                            vm.showMessage("That file is not in the library any more")
+                        } else {
+                            vm.searchOpen = false
+                            onPlay(video, listOf(video))
+                            moment.atMs?.let {
+                                vm.player.seekTo(it)
+                                vm.player.exo.play()
+                            }
+                        }
+                    })
+                    .background(VeyraColors.Violet.copy(alpha = 0.14f), shape)
+                    .padding(14.dp),
+            ) {
+                Text(
+                    moment.kind + (moment.atMs?.let { " at ${Format.time(it)}" } ?: ""),
+                    color = VeyraColors.Violet,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(moment.text, color = VeyraColors.TextPrimary, maxLines = 2, fontSize = 14.sp)
+                Text(moment.video, color = VeyraColors.TextMuted, maxLines = 1, fontSize = 11.sp)
             }
         }
         items(videos, key = { it.id }) { item ->

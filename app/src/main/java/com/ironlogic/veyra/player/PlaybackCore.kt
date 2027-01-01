@@ -55,6 +55,7 @@ class PlaybackCore private constructor(context: Context) {
 
     init {
         video.autoResume = settings.autoResume
+        video.isHidden = { it.toString() in settings.vaultIds }
         video.setVolumeBoost(settings.volumeBoostDb)
         video.setAutoNext(settings.autoNext)
 
@@ -76,7 +77,7 @@ class PlaybackCore private constructor(context: Context) {
                 val now = SystemClock.elapsedRealtime()
                 if (music.isPlaying) stats.addListening((now - lastAt).coerceIn(0L, 1_000L))
                 if (video.isPlaying) {
-                    video.current?.let { playing -> study.lectureOf(playing.id) }
+                    video.current?.takeIf { video.records(it.id) }?.let { playing -> study.lectureOf(playing.id) }
                         ?.let { stats.addStudy(it.subject, (now - lastAt).coerceIn(0L, 1_000L)) }
                 }
                 lastAt = now

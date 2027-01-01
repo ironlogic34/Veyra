@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ironlogic.veyra.player.AspectMode
+import com.ironlogic.veyra.util.Heat
 import com.ironlogic.veyra.util.ResumeLogic
 import org.json.JSONArray
 import org.json.JSONObject
@@ -114,6 +115,10 @@ class AppSettings(context: Context) {
     /** 0 = square corners, 50 = full pill / circle. */
     var buttonRadius by intPref("button_radius", 50)
     var ambientGlow by boolPref("ambient_glow", true)
+    var ambientStrength by floatPref("ambient_strength", 0.7f)
+    var ambientSpread by floatPref("ambient_spread", 0.5f)
+    /** Shrinks a full-screen picture a little so the glow has room around it. */
+    var ambientFrame by boolPref("ambient_frame", false)
     var profileName by stringPref("profile_name", "Veyra user")
     var username by stringPref("profile_username", "")
     /** Changes every time the picture changes, so screens reload it; 0 = no picture. */
@@ -124,6 +129,14 @@ class AppSettings(context: Context) {
      * once and only shown on request.
      */
     val uid: String = prefs.getString("uid", null) ?: newUid().also { prefs.edit().putString("uid", it).apply() }
+
+    /** Videos hidden in the vault, by id. */
+    var vaultIds: Set<String> by stringSetPref("vault_ids")
+    var godMode by boolPref("god_mode", false)
+    /** Glow on the timeline where you keep rewinding. */
+    var heatmap by boolPref("heatmap", true)
+    /** Shapes drawn on the video do things. */
+    var spells by boolPref("spells", true)
 
     // ---- motion ----
     var motionStyle by enumPref("motion_style", MotionStyle.Smooth, MotionStyle.entries)
@@ -226,6 +239,7 @@ private fun newUid(): String =
 
 /** What you changed about a file inside Veyra: name, date, who may see it and tags. */
 class DetailsStore(context: Context) {
+    private val settings = context.getSharedPreferences("veyra_prefs", Context.MODE_PRIVATE)
     private val prefs = context.getSharedPreferences("veyra_details", Context.MODE_PRIVATE)
 
     fun apply(item: VideoItem): VideoItem {
@@ -239,9 +253,14 @@ class DetailsStore(context: Context) {
     }
 
     /** Local files you have marked as private. */
-    fun privateIds(): Set<Long> = prefs.all.entries
-        .filter { it.key.startsWith("private_") && it.value == true }
-        .mapNotNullTo(HashSet()) { it.key.removePrefix("private_").toLongOrNull() }
+    fun privateIds(): Set<Long> {
+        val marked = prefs.all.entries
+            .filter { it.key.startsWith("private_") && it.value == true }
+            .mapNotNull { it.key.removePrefix("private_").toLongOrNull() }
+        // Anything in the vault is private too.
+        val vaulted = settings.getStringSet("vault_ids", null).orEmpty().mapNotNull { it.toLongOrNull() }
+        return (marked + vaulted).toHashSet()
+    }
 
     fun saveTags(id: Long, tags: List<String>) {
         prefs.edit().putString("tags_$id", tags.joinToString(",")).apply()
@@ -266,6 +285,17 @@ class SubtitleStore(context: Context) {
     fun delayMs(id: Long): Long = prefs.getLong("delay_$id", 0L)
     fun setUri(id: Long, uri: String?) = prefs.edit().putString("uri_$id", uri).apply()
     fun setDelayMs(id: Long, ms: Long) = prefs.edit().putLong("delay_$id", ms).apply()
+}
+
+/** How often each part of a video has been played. */
+class HeatStore(context: Context) {
+    private val prefs = context.getSharedPreferences("veyra_heat", Context.MODE_PRIVATE)
+
+    fun load(id: Long): IntArray = Heat.decode(prefs.getString("h_$id", null))
+
+    fun save(id: Long, counts: IntArray) {
+        prefs.edit().putString("h_$id", Heat.encode(counts)).apply()
+    }
 }
 
 /** Time watched and listened per day, shown in the graph. Writes are batched via [flush]. */

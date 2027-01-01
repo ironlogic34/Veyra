@@ -294,6 +294,13 @@ private fun MoreMenu(vm: VeyraViewModel, item: VideoItem) {
                 },
             )
             DropdownMenuItem(
+                text = { Text("Hide in vault") },
+                onClick = {
+                    open = false
+                    vm.hideInVault(item)
+                },
+            )
+            DropdownMenuItem(
                 text = { Text("Details") },
                 onClick = {
                     open = false

@@ -145,7 +145,7 @@ fun SplashOverlay(onFinished: () -> Unit) {
 
 /** Small animated icon + name badge (bottom-right of the tablet layout). Tap to replay. */
 @Composable
-fun VeyraBrand(modifier: Modifier = Modifier) {
+fun VeyraBrand(modifier: Modifier = Modifier, onTap: () -> Unit = {}) {
     var replay by remember { mutableIntStateOf(0) }
     val rotation = remember { Animatable(0f) }
     val name = remember { Animatable(0f) }
@@ -159,7 +159,10 @@ fun VeyraBrand(modifier: Modifier = Modifier) {
     }
 
     GlassSurface(
-        modifier = modifier.veyraTouch(shape, onClick = { replay++ }),
+        modifier = modifier.veyraTouch(shape, onClick = {
+            replay++
+            onTap()
+        }),
         shape = shape,
     ) {
         Row(

@@ -19,6 +19,7 @@
         android:maxSdkVersion="32" />
 
     <application
+        android:name=".VeyraApplication"
         android:usesCleartextTraffic="true"
         android:allowBackup="true"
         android:enableOnBackInvokedCallback="true"
@@ -46,6 +47,11 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".CrashActivity"
+            android:exported="false"
+            android:process=":crash" />
 
         <service
             android:name=".player.PlaybackService"

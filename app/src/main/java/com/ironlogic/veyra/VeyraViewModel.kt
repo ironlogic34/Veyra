@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.geometry.Offset
 import java.io.File
 import android.os.SystemClock
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -34,7 +35,11 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.ironlogic.veyra.data.AudioExtractor
+import com.ironlogic.veyra.data.Backup
 import com.ironlogic.veyra.data.Comment
+import com.ironlogic.veyra.data.Trace
+import com.ironlogic.veyra.stream.HostService
+import com.ironlogic.veyra.util.Rhythm
 import com.ironlogic.veyra.data.CustomButton
 import com.ironlogic.veyra.data.DetailsStore
 import com.ironlogic.veyra.util.Search
@@ -70,6 +75,16 @@ import org.json.JSONObject
 /** A file about to be deleted: a video or a song. */
 data class DeleteTarget(val uri: Uri, val title: String, val videoId: Long?, val trackId: Long?)
 
+/** Something written about a video that matched a search; [atMs] null = no exact second. */
+data class Moment(
+    val key: String,
+    val videoId: Long,
+    val video: String,
+    val atMs: Long?,
+    val text: String,
+    val kind: String,
+)
+
 /** A pin while it is being written; [frame] is the picture of a new one. */
 class PinDraft(val pin: Pin, val frame: Bitmap?, val resume: Boolean)
 
@@ -77,6 +92,9 @@ class PinDraft(val pin: Pin, val frame: Bitmap?, val resume: Boolean)
 class VeyraViewModel(app: Application) : AndroidViewModel(app) {
 
     private val core = PlaybackCore.get(app)
+
+    /** The colours around the edge of the video, for the ambient glow. */
+    var ambient by mutableStateOf(com.ironlogic.veyra.ui.screens.AmbientColors.Off)
 
     /** Every user setting. Reading one in a composable keeps the UI in sync with it. */
     val settings = core.settings
@@ -174,6 +192,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun showMessage(text: String) {
         message = text
+        Trace.add(text)
         val token = ++messageToken
         viewModelScope.launch {
             delay(2200)
@@ -182,8 +201,12 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- library ----------------------------------------------------------------------------
-    var videos by mutableStateOf<List<VideoItem>>(emptyList())
-        private set
+    private var allVideos by mutableStateOf<List<VideoItem>>(emptyList())
+    /** The library as every screen sees it: without what is in the vault. */
+    val videos: List<VideoItem> by derivedStateOf {
+        val hidden = settings.vaultIds
+        if (hidden.isEmpty()) allVideos else allVideos.filter { it.id.toString() !in hidden }
+    }
     var loading by mutableStateOf(false)
         private set
 
@@ -295,7 +318,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
             val found = withContext(Dispatchers.IO) {
                 LibraryLoader.load(getApplication(), folders).map { details.apply(it) }
             }
-            videos = found
+            allVideos = found
             loading = false
             refreshContinue()
         }
@@ -379,6 +402,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun playVideo(item: VideoItem, queue: List<VideoItem>) {
+        Trace.add(if (item.id.toString() in settings.vaultIds) "Play" else "Play video ${item.id}")
         turnOverride = null
         player.play(item, queue)
         player.changeSpeed(settings.defaultSpeed)
@@ -593,7 +617,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         item.title.takeIf { details.apply(item.copy(title = "")).title == it }
 
     private fun replaceVideo(item: VideoItem) {
-        videos = videos.map { if (it.id == item.id) item else it }
+        allVideos = allVideos.map { if (it.id == item.id) item else it }
         player.updateItem(item)
         if (detailsItem?.id == item.id) detailsItem = item
         refreshContinue()
@@ -729,7 +753,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun deleted(target: DeleteTarget) {
         target.videoId?.let { id ->
-            videos = videos.filter { it.id != id }
+            allVideos = allVideos.filter { it.id != id }
             player.forget(id)
             if (detailsItem?.id == id) detailsItem = null
             if (tagTarget?.id == id) tagTarget = null
@@ -872,10 +896,11 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         quickPin = PinDraft(pin, frame, resume)
     }
 
-    fun saveQuickPin(label: String, text: String) {
+    fun saveQuickPin(label: String, name: String, text: String) {
         val draft = quickPin ?: return
         val clean = text.trim()
-        val title = clean.lineSequence().firstOrNull().orEmpty().take(80)
+        // Without a name, the first line of the note serves as one.
+        val title = name.trim().ifEmpty { clean.lineSequence().firstOrNull().orEmpty().take(80) }
         val labelName = study.labelOf(label)?.name
         study.save(
             draft.pin.copy(
@@ -891,10 +916,10 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** From the floating box to the full editor, to draw on the frame. */
-    fun expandQuickPin(label: String, text: String) {
+    fun expandQuickPin(label: String, name: String, text: String) {
         val draft = quickPin ?: return
         quickPin = null
-        pinDraft = PinDraft(draft.pin.copy(label = label, note = text), draft.frame, draft.resume)
+        pinDraft = PinDraft(draft.pin.copy(label = label, name = name.trim(), note = text), draft.frame, draft.resume)
     }
 
     fun closeQuickPin() {
@@ -1039,6 +1064,156 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         phoneFolder = path
     }
 
+    // ---- vault ---------------------------------------------------------------------------------
+    var vaultOpen by mutableStateOf(false)
+        private set
+    /** The right knock was made: the screen now asks for your fingerprint or PIN. */
+    var vaultAsked by mutableStateOf(false)
+    private val knocks = ArrayList<Long>()
+
+    val vaultVideos: List<VideoItem>
+        get() = settings.vaultIds.let { hidden -> allVideos.filter { it.id.toString() in hidden } }
+
+    fun knock() {
+        knocks.add(SystemClock.elapsedRealtime())
+        while (knocks.size > 4) knocks.removeAt(0)
+        if (Rhythm.matches(knocks)) {
+            knocks.clear()
+            vaultAsked = true
+        }
+    }
+
+    fun openVault() {
+        vaultAsked = false
+        vaultOpen = true
+    }
+
+    fun closeVault() {
+        vaultOpen = false
+        vaultAsked = false
+        val playing = player.current ?: return
+        if (playing.id.toString() in settings.vaultIds) {
+            player.forget(playing.id)
+            fullscreen = false
+            if (stack.last() == Route.Player) pop()
+        }
+    }
+
+    fun hideInVault(item: VideoItem) {
+        player.forget(item.id)
+        settings.vaultIds = settings.vaultIds + item.id.toString()
+        if (detailsItem?.id == item.id) detailsItem = null
+        refreshContinue()
+        showMessage("Hidden in the vault")
+    }
+
+    fun takeOutOfVault(item: VideoItem) {
+        settings.vaultIds = settings.vaultIds - item.id.toString()
+        refreshContinue()
+        showMessage("Back in the library")
+    }
+
+    // ---- God mode -------------------------------------------------------------------------------
+    var godOpen by mutableStateOf(false)
+    private var versionTaps = 0
+    private var lastVersionTap = 0L
+
+    /** Seven quick taps on the version number. */
+    fun versionTapped() {
+        val now = SystemClock.elapsedRealtime()
+        versionTaps = if (now - lastVersionTap < 1_500L) versionTaps + 1 else 1
+        lastVersionTap = now
+        if (versionTaps >= 7) {
+            versionTaps = 0
+            settings.godMode = true
+            godOpen = true
+        }
+    }
+
+    // ---- backup ---------------------------------------------------------------------------------
+    fun backUp(target: Uri) {
+        player.saveProgress()
+        music.save()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    getApplication<Application>().contentResolver.openOutputStream(target, "wt")!!
+                        .use { Backup.write(getApplication(), it) }
+                }
+            }
+            Trace.add("Backup: ${result.exceptionOrNull()?.message ?: "written"}")
+            showMessage(if (result.isSuccess) "Backup saved" else "Could not save the backup")
+        }
+    }
+
+    /** Puts a backup in place and starts the app again, so that everything is read fresh. */
+    fun restoreBackup(source: Uri) {
+        val app = getApplication<Application>()
+        player.pause()
+        music.pause()
+        // On the main thread on purpose: nothing else may save while files are being replaced.
+        val result = runCatching {
+            app.contentResolver.openInputStream(source)!!.use { Backup.restore(app, it) }
+        }
+        if (result.isFailure) {
+            Trace.add("Restore failed: ${result.exceptionOrNull()?.message}")
+            showMessage("That file could not be restored")
+            return
+        }
+        app.stopService(Intent(app, HostService::class.java))
+        app.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
+            app.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        }
+        Runtime.getRuntime().exit(0)
+    }
+
+    // ---- warp search ----------------------------------------------------------------------------
+    /** Pins, comments and descriptions containing every typed word. */
+    fun searchMoments(query: String): List<Moment> {
+        val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty() || query.trim().length < 2) return emptyList()
+        fun hit(text: String) = text.lowercase().let { t -> words.all { it in t } }
+        val hidden = settings.vaultIds
+        val out = ArrayList<Moment>()
+        study.pins.forEach {
+            if (it.videoId.toString() !in hidden && hit("${it.name} ${it.note}")) {
+                out.add(Moment("p${it.id}", it.videoId, it.videoTitle, it.positionMs, it.name, "Pin"))
+            }
+        }
+        videos.forEach { video ->
+            notes.comments(video.id).forEachIndexed { i, comment ->
+                if (hit(comment.text)) {
+                    out.add(Moment("c${video.id}_$i", video.id, video.title, comment.positionMs, comment.text, "Comment"))
+                }
+            }
+            val text = notes.description(video.id)
+            if (text.isNotEmpty() && hit(text)) {
+                out.add(Moment("d${video.id}", video.id, video.title, null, text, "Description"))
+            }
+        }
+        return out.take(60)
+    }
+
+    // ---- galaxy --------------------------------------------------------------------------------
+    /** A star was tapped: "v12" opens that video in Video, "a7" plays that song in Music. */
+    fun openFromGalaxy(key: String) {
+        val id = key.drop(1).toLongOrNull() ?: return
+        if (key.startsWith("v")) {
+            val item = videos.firstOrNull { it.id == id } ?: return
+            destination = Destination.Video
+            openFolder(item.folder)
+            playVideo(item, videos.filter { it.folder == item.folder })
+            pendingOpen = true
+        } else {
+            val list = shelf.tracks
+            val at = list.indexOfFirst { it.id == id }
+            if (at < 0) return
+            destination = Destination.Music
+            music.play(list, at)
+            nowPlayingOpen = true
+        }
+    }
+
     // ---- custom buttons --------------------------------------------------------------------------
     /** The player owns the video surface, so it takes the picture when this is set. */
     var screenshotWanted by mutableStateOf(false)
@@ -1138,6 +1313,8 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
     /** Music always carries on; video does only if the user allows it. */
     fun onAppStopped() {
         appVisible = false
+        // Leaving the app locks the vault again.
+        if (!inPip) closeVault()
         if (!settings.backgroundPlay && !inPip) {
             player.pause()
         } else {

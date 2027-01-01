@@ -75,6 +75,10 @@ fun CustomButtonChip(vm: VeyraViewModel, button: CustomButton, modifier: Modifie
                 }
             }
         }
+        CustomButton.Ghost -> {
+            selected = player.ghost
+            action = { player.switchGhost(!player.ghost) }
+        }
         CustomButton.Repeat -> {
             selected = player.repeatOne
             action = { player.setRepeat(!player.repeatOne) }

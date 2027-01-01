@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ironlogic.veyra.data.DetailsStore
+import com.ironlogic.veyra.data.Trace
 import com.ironlogic.veyra.player.PlaybackCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,7 +75,9 @@ class StudySync(private val context: Context, private val core: PlaybackCore) {
         try {
             for (peer in core.stream.saved.toList()) {
                 if (peer.token.isEmpty()) continue
-                val done = runCatching { exchange(peer) }.isSuccess
+                val result = runCatching { exchange(peer) }
+                val done = result.isSuccess
+                Trace.add("Sync with ${peer.name}: ${result.exceptionOrNull()?.message ?: "ok"}")
                 if (done) {
                     any = true
                     lastPeer = peer.name

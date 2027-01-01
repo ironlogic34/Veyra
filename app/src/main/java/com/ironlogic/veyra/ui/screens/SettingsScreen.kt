@@ -56,6 +56,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import com.ironlogic.veyra.ui.components.VeyraLogo
+import com.ironlogic.veyra.data.CrashLog
+import androidx.compose.ui.platform.LocalContext
 import com.ironlogic.veyra.VeyraViewModel
 import com.ironlogic.veyra.data.BackgroundStyle
 import com.ironlogic.veyra.data.MotionStyle
@@ -198,7 +202,7 @@ private fun CategoryPage(
                     SettingsCategory.Library -> LibraryPage(vm)
                     SettingsCategory.Playback -> PlaybackPage(vm)
                     SettingsCategory.Gestures -> GesturesPage(vm)
-                    SettingsCategory.About -> AboutPage()
+                    SettingsCategory.About -> AboutPage(vm)
                 }
             }
         }
@@ -289,7 +293,14 @@ private fun AppearancePage(vm: VeyraViewModel) {
         Chips { VeyraChip("Preview button", {}, selected = true) }
     }
 
-    SwitchRow("Ambient glow", "A soft accent light behind the tablet player", s.ambientGlow) { s.ambientGlow = it }
+    SwitchRow("Ambient player", "A glow that follows the colours of the video", s.ambientGlow) { s.ambientGlow = it }
+    if (s.ambientGlow) {
+        ValueBar(s.ambientStrength, "Glow") { s.ambientStrength = it }
+        ValueBar(s.ambientSpread, "Reach") { s.ambientSpread = it }
+        SwitchRow("Glow border", "Shrink a full-screen picture so the light shows around it", s.ambientFrame) {
+            s.ambientFrame = it
+        }
+    }
 
     var editingProfile by remember { mutableStateOf(false) }
     Card("Your profile", "Picture, name, username and device ID.") {
@@ -501,6 +512,14 @@ private fun PlaybackPage(vm: VeyraViewModel) {
 
 @Composable
 private fun GesturesPage(vm: VeyraViewModel) {
+    Card("Spells and heat") {
+        SwitchRow("Gesture spells", "Three fingers, or the wand button, then draw a shape", vm.settings.spells) {
+            vm.settings.spells = it
+        }
+        SwitchRow("Rewatch heatmap", "The timeline glows where you keep rewinding", vm.settings.heatmap) {
+            vm.settings.heatmap = it
+        }
+    }
     val s = vm.settings
     SwitchRow("Brightness swipe", "Drag up or down on the left half", s.gestureBrightness) { s.gestureBrightness = it }
     SwitchRow("Volume swipe", "Drag up or down on the right half", s.gestureVolume) { s.gestureVolume = it }
@@ -519,13 +538,69 @@ private fun GesturesPage(vm: VeyraViewModel) {
 }
 
 @Composable
-private fun AboutPage() {
-    Card("Veyra : Player", "Version 0.7 (video, music, streaming and study)") {
+private fun AboutPage(vm: VeyraViewModel) {
+    val context = LocalContext.current
+    var restoreFrom by remember { mutableStateOf<Uri?>(null) }
+    var crash by remember { mutableStateOf(CrashLog.read(context)) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) vm.backUp(uri)
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoreFrom = it }
+
+    Card("Veyra : Player") {
+        VeyraLogo(
+            Modifier
+                .size(64.dp)
+                .veyraTouch(CircleShape, onClick = vm::knock),
+        )
+        Text(
+            "Version 0.8.0",
+            color = VeyraColors.TextPrimary,
+            fontSize = 13.sp,
+            modifier = Modifier.veyraTouch(RoundedCornerShape(8.dp), onClick = vm::versionTapped).padding(6.dp),
+        )
         Text(
             "Your own player: no ads, no accounts, and your files stay on your devices.",
             color = VeyraColors.TextSecondary,
             fontSize = 13.sp,
         )
+        if (vm.settings.godMode) VeyraChip("God mode", { vm.godOpen = true }, icon = VIcon.Wand)
+    }
+    Card("Backup", "Settings, progress, tags, comments, pins and drawings in one file. Not the videos or songs.") {
+        Chips {
+            VeyraChip("Back up", {
+                vm.pickingFile = true
+                save.launch("veyra-backup-${LocalDate.now()}.zip")
+            })
+            VeyraChip("Restore", {
+                vm.pickingFile = true
+                pick.launch(arrayOf("application/zip", "application/octet-stream"))
+            })
+        }
+        if (restoreFrom != null) {
+            Text(
+                "This replaces what is in the app now, then restarts it. Use it for this device; " +
+                    "two devices restored from one backup would look like the same device to each other.",
+                color = VeyraColors.Pink,
+                fontSize = 12.sp,
+            )
+            Chips {
+                VeyraChip("Replace and restart", { restoreFrom?.let(vm::restoreBackup); restoreFrom = null }, selected = true)
+                VeyraChip("Cancel", { restoreFrom = null })
+            }
+        }
+    }
+    Card("Crash log", if (crash == null) "No crash recorded." else "The last crash is saved on this device.") {
+        crash?.let { report ->
+            Text(report.take(400), color = VeyraColors.TextMuted, fontSize = 10.sp)
+            Chips {
+                VeyraChip("Share", { CrashLog.share(context) }, selected = true)
+                VeyraChip("Clear", {
+                    CrashLog.clear(context)
+                    crash = null
+                })
+            }
+        }
     }
 }
 

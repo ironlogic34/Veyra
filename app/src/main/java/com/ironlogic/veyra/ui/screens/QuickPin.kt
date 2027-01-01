@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -40,7 +44,6 @@ import androidx.compose.ui.unit.sp
 import com.ironlogic.veyra.PinDraft
 import com.ironlogic.veyra.VeyraViewModel
 import com.ironlogic.veyra.ui.components.IconTap
-import com.ironlogic.veyra.ui.components.SearchField
 import com.ironlogic.veyra.ui.components.VIcon
 import com.ironlogic.veyra.ui.components.VeyraChip
 import com.ironlogic.veyra.ui.theme.VeyraColors
@@ -60,6 +63,7 @@ fun QuickPin(vm: VeyraViewModel) {
 @Composable
 private fun QuickPinBox(vm: VeyraViewModel, draft: PinDraft) {
     var label by remember { mutableStateOf(draft.pin.label) }
+    var name by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }
     var moved by remember { mutableStateOf(Offset.Zero) }
     BackHandler { vm.closeQuickPin() }
@@ -114,11 +118,35 @@ private fun QuickPinBox(vm: VeyraViewModel, draft: PinDraft) {
                 }
                 VeyraChip("Labels", { vm.labelsOpen = true }, icon = VIcon.Add)
             }
-            SearchField(text, { text = it.take(2000) }, "Write a note (optional)", Modifier.fillMaxWidth())
+            NoteInput(name, { name = it.take(80) }, "Name (optional)", singleLine = true)
+            NoteInput(text, { text = it.take(2000) }, "Note (optional)", singleLine = false)
             ChipRow {
-                VeyraChip("Save", { vm.saveQuickPin(label, text) }, selected = true, icon = VIcon.Check)
-                VeyraChip("Draw on frame", { vm.expandQuickPin(label, text) }, icon = VIcon.Edit)
+                VeyraChip("Save", { vm.saveQuickPin(label, name, text) }, selected = true, icon = VIcon.Check)
+                VeyraChip("Draw on frame", { vm.expandQuickPin(label, name, text) }, icon = VIcon.Edit)
             }
         }
+    }
+}
+
+@Composable
+private fun NoteInput(value: String, onChange: (String) -> Unit, hint: String, singleLine: Boolean) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(VeyraColors.Surface, shape)
+            .border(1.dp, VeyraColors.GlassBorder, shape)
+            .heightIn(min = if (singleLine) 44.dp else 76.dp, max = 140.dp)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+    ) {
+        if (value.isEmpty()) Text(hint, color = VeyraColors.TextMuted, fontSize = 14.sp)
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = singleLine,
+            textStyle = TextStyle(color = VeyraColors.TextPrimary, fontSize = 14.sp),
+            cursorBrush = SolidColor(VeyraColors.Violet),
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
     /** Home button while a video plays: shrink to a small window if the user asked for that. */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (vm.settings.autoPip && vm.player.isPlaying && !vm.pickingFile) enterPip(this, vm.player)
+        if (vm.settings.autoPip && vm.player.isPlaying && !vm.pickingFile && !vm.vaultOpen) enterPip(this, vm.player)
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {

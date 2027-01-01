@@ -73,6 +73,7 @@ enum class Destination(val label: String, val icon: VIcon) {
     Music("Music", VIcon.Music),
     Stream("Stream", VIcon.Stream),
     Study("Study", VIcon.Book),
+    Galaxy("Galaxy", VIcon.Galaxy),
     Settings("Settings", VIcon.Settings),
 }
 
@@ -122,7 +123,7 @@ private fun DockItem(dest: Destination, selected: Boolean, tight: Boolean, onCli
             .then(
                 if (selected) Modifier.background(VeyraColors.accentHorizontal(), shape) else Modifier,
             )
-            .padding(horizontal = if (tight) 9.dp else 13.dp),
+            .padding(horizontal = if (tight) 7.dp else 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {

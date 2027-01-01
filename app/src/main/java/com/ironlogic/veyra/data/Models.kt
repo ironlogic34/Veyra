@@ -169,7 +169,8 @@ enum class CustomButton(val key: String, val label: String) {
     Mute("mute", "Mute"),
     AudioOnly("audio_only", "Audio only"),
     SaveAudio("save_audio", "Save audio"),
-    AutoResume("auto_resume", "Auto-resume");
+    AutoResume("auto_resume", "Auto-resume"),
+    Ghost("ghost", "Ghost mode");
 
     companion object {
         /** The chosen buttons, in the order they were added. */

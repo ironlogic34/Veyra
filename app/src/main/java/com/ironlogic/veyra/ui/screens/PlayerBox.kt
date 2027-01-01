@@ -111,6 +111,8 @@ import com.ironlogic.veyra.ui.theme.Motion
 import com.ironlogic.veyra.ui.theme.VeyraColors
 import com.ironlogic.veyra.ui.theme.buttonShape
 import com.ironlogic.veyra.util.Format
+import com.ironlogic.veyra.util.Heat
+import com.ironlogic.veyra.util.Spell
 import com.ironlogic.veyra.util.SystemControls
 import com.ironlogic.veyra.util.findActivity
 import kotlinx.coroutines.Dispatchers
@@ -158,6 +160,8 @@ private class PlayerUi {
     var scrubMs by mutableStateOf<Long?>(null)
     var indicator by mutableStateOf<Indicator?>(null)
     var drawerOpen by mutableStateOf(false)
+    /** Waiting for a shape to be drawn. */
+    var casting by mutableStateOf(false)
     var unlockHint by mutableStateOf(false)
     var zoom by mutableFloatStateOf(1f)
     var pan by mutableStateOf(Offset.Zero)
@@ -257,6 +261,7 @@ fun VideoPlayerBox(
     }
     BackHandler(enabled = ui.drawerOpen) { ui.drawerOpen = false }
     BackHandler(enabled = ui.panel != null) { ui.panel = null }
+    BackHandler(enabled = ui.casting) { ui.casting = false }
 
     fun lock() {
         vm.playerLocked = true
@@ -302,6 +307,22 @@ fun VideoPlayerBox(
     }
     fun pin() = pin("")
 
+    fun cast(spell: Spell) {
+        ui.casting = false
+        when (spell) {
+            Spell.Pin -> pin("")
+            Spell.Screenshot -> screenshot()
+            Spell.Next -> player.next()
+            Spell.Previous -> player.previous()
+            Spell.Ghost -> player.switchGhost(!player.ghost)
+            Spell.Lock -> {
+                lock()
+                return
+            }
+        }
+        ui.flash(VIcon.Wand, spell.label)
+    }
+
     LaunchedEffect(vm.pinWanted) {
         vm.pinWanted?.let {
             vm.pinWanted = null
@@ -317,6 +338,7 @@ fun VideoPlayerBox(
         }
     }
 
+    val fullscreenOrPage = fullscreen || onBack != null
     BoxWithConstraints(modifier = modifier.clipToBounds().background(Color.Black)) {
         val original = vm.aspectMode == AspectMode.Original && player.videoWidth > 0 && player.videoHeight > 0
         val videoModifier = if (original) {
@@ -329,10 +351,17 @@ fun VideoPlayerBox(
             Modifier.fillMaxSize()
         }
 
+        AmbientSampler(vm) { viewRef[0] }
+        val glow = animatedAmbient(vm)
+        if (settings.ambientGlow && !vm.inPip) {
+            Box(Modifier.fillMaxSize().ambientInside(glow, settings.ambientStrength, settings.ambientSpread))
+        }
+        val frame = if (settings.ambientGlow && settings.ambientFrame && fullscreenOrPage && !vm.inPip) 0.88f else 1f
+
         AndroidView(
             modifier = videoModifier.graphicsLayer {
-                scaleX = ui.zoom
-                scaleY = ui.zoom
+                scaleX = ui.zoom * frame
+                scaleY = ui.zoom * frame
                 translationX = ui.pan.x
                 translationY = ui.pan.y
             },
@@ -381,7 +410,7 @@ fun VideoPlayerBox(
         val controlsOn = ui.controlsVisible && !vm.playerLocked && player.current != null
         // A short box (the Study page on a phone) has room for the essentials only.
         val small = maxHeight < 300.dp
-        val narrow = maxWidth < 520.dp
+        val narrow = maxWidth < 640.dp
         val portrait = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
 
         // Rebuild everything over the picture after the screen turns. Without this some buttons
@@ -440,6 +469,19 @@ fun VideoPlayerBox(
                         onClick = { vm.tagTarget = player.current },
                     )
                     PlayerButton(icon = VIcon.Bookmark, size = tool, onClick = ::pin)
+                    PlayerButton(
+                        icon = VIcon.Ghost,
+                        size = tool,
+                        active = player.ghost,
+                        onClick = {
+                            player.switchGhost(!player.ghost)
+                            ui.flash(VIcon.Ghost, if (player.ghost) "Ghost mode: nothing is recorded" else "Ghost mode off")
+                            ui.poke()
+                        },
+                    )
+                    if (settings.spells) {
+                        PlayerButton(icon = VIcon.Wand, size = tool, onClick = { ui.casting = true })
+                    }
                 }
             }
             AnimatedVisibility(
@@ -541,6 +583,7 @@ fun VideoPlayerBox(
                             modifier = Modifier.weight(1f),
                             onDragPosition = { ui.scrubMs = it },
                             marks = player.current?.let { v -> vm.study.pinsOf(v.id).map { it.positionMs } }.orEmpty(),
+                            heat = if (settings.heatmap) Heat.strengths(player.heat) else null,
                         )
                         Text(Format.time(player.durationMs), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
                     }
@@ -571,6 +614,14 @@ fun VideoPlayerBox(
             val playing = player.current
             if (scrub != null && playing != null && playing.uri.scheme != "http") {
                 SeekPreview(playing.uri, scrub, Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp))
+            }
+
+            if (player.ghost && player.current != null && !controlsOn) {
+                VIconImage(
+                    VIcon.Ghost,
+                    Modifier.align(Alignment.TopStart).then(insets).padding(12.dp).size(18.dp).alpha(0.6f),
+                    Color.White,
+                )
             }
 
             // ---- indicators ----
@@ -686,6 +737,11 @@ fun VideoPlayerBox(
                     onFlash = { icon, text -> ui.flash(icon, text) },
                 )
             }
+
+            // ---- gesture spells: on top of everything while one is being drawn ----
+            if (ui.casting && player.current != null && !vm.playerLocked) {
+                SpellCanvas(onSpell = ::cast, onClose = { ui.casting = false })
+            }
         }
     }
 }
@@ -725,6 +781,8 @@ private fun GestureLayer(vm: VeyraViewModel, ui: PlayerUi, sys: SystemControls) 
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     do {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        // Three fingers at once call up the spell board.
+                        if (settings.spells && event.changes.count { it.pressed } >= 3) ui.casting = true
                         if (event.changes.count { it.pressed } >= 2) {
                             ui.applyZoom(event.calculateZoom(), event.calculatePan(), size.width, size.height)
                             ui.scrubMs = null

@@ -69,6 +69,8 @@ fun SeekBar(
     onDragPosition: (Long?) -> Unit = {},
     /** Positions to tick on the track (pinned moments). */
     marks: List<Long> = emptyList(),
+    /** 0..1 for each equal part of the video: how much it has been replayed. */
+    heat: FloatArray? = null,
 ) {
     var dragFraction by remember { mutableFloatStateOf(-1f) } // -1 = not dragging
     var widthPx by remember { mutableIntStateOf(0) }
@@ -132,6 +134,16 @@ fun SeekBar(
             val top = cy - trackH / 2f
             val corner = CornerRadius(trackH / 2f, trackH / 2f)
 
+            heat?.forEachIndexed { i, strength ->
+                if (strength <= 0f) return@forEachIndexed
+                val part = size.width / heat.size
+                val high = 3.dp.toPx() + 11.dp.toPx() * strength
+                drawRect(
+                    color = Color(0xFFFF7A1A).copy(alpha = 0.35f + 0.5f * strength),
+                    topLeft = Offset(i * part, top - high),
+                    size = Size(part, high),
+                )
+            }
             // Remaining (the whole track), then buffered, then played.
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.16f),
