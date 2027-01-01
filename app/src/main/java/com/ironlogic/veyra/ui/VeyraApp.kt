@@ -230,6 +230,8 @@ fun VeyraApp(vm: VeyraViewModel) {
     var splashDone by rememberSaveable { mutableStateOf(Motion.splash == SplashStyle.Off) }
 
     val liquid = vm.settings.backgroundStyle == BackgroundStyle.Liquid
+    val videoAmbient = vm.settings.ambientGlow && vm.player.current != null && !vm.player.audioOnly
+    val unifiedBackground = liquid || videoAmbient
     val background = when (vm.settings.backgroundStyle) {
         BackgroundStyle.Aurora -> Modifier.background(
             Brush.verticalGradient(listOf(VeyraColors.Bg, VeyraColors.Deep)),
@@ -246,7 +248,7 @@ fun VeyraApp(vm: VeyraViewModel) {
     CompositionLocalProvider(LocalButtonRadius provides vm.settings.buttonRadius, LocalGlass provides glass) {
         Box(Modifier.fillMaxSize().then(background)) {
             Box(Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier)) {
-            if (liquid && !vm.fullscreen && !vm.inPip) {
+            if (unifiedBackground && !vm.inPip) {
                 LiquidBackground(vm.settings.liquidPalette, vm.settings.liquidSpeed, Modifier.fillMaxSize())
             }
             if (vm.fullscreen || vm.inPip) {
