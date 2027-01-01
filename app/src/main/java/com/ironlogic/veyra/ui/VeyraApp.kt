@@ -231,7 +231,8 @@ fun VeyraApp(vm: VeyraViewModel) {
     var splashDone by rememberSaveable { mutableStateOf(Motion.splash == SplashStyle.Off) }
 
     val liquid = vm.settings.backgroundStyle == BackgroundStyle.Liquid
-    val playerVisible = vm.fullscreen || onPlayerPage || (useTabletLayout && vm.destination == Destination.Video)
+    val playerVisible = vm.fullscreen || onPlayerPage ||
+        (useTabletLayout && vm.destination == Destination.Video) || vm.destination == Destination.Study
     val videoAmbient = vm.settings.ambientGlow && vm.player.current != null && !vm.player.audioOnly &&
         !vm.inPip && playerVisible
     val unifiedBackground = liquid || videoAmbient
