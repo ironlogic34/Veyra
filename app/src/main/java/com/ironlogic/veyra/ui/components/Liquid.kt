@@ -184,8 +184,8 @@ float fbm(float2 p) {
 }
 
 float3 liquid(float2 xy) {
-    float2 p = xy / max(uRes.x, uRes.y) * 2.4;
-    float t = uTime * 0.035;
+    float2 p = xy / max(uRes.x, uRes.y) * 2.8;
+    float t = uTime * 0.055;
     float2 q = float2(fbm(p + float2(t, t * 0.6)), fbm(p + float2(5.2, 1.3) - float2(t * 0.7, t)));
     float2 r = float2(
         fbm(p + 2.6 * q + float2(1.7, 9.2) + float2(t * 0.8, 0.0)),
@@ -193,8 +193,8 @@ float3 liquid(float2 xy) {
     );
     float f = fbm(p + 2.8 * r);
     float3 col = mix(uBase, uA, smoothstep(0.30, 0.85, f));
-    col = mix(col, uB, smoothstep(0.48, 0.88, q.x) * 0.85);
-    col = mix(col, uC, smoothstep(0.52, 0.92, r.y) * 0.75);
+    col = mix(col, uB, smoothstep(0.44, 0.86, q.x) * 0.94);
+    col = mix(col, uC, smoothstep(0.48, 0.90, r.y) * 0.86);
 
     // Video colours become part of this same flowing field. Each sampled edge colour
     // softly influences its nearest region and blends into the palette over time.
@@ -210,11 +210,11 @@ float3 liquid(float2 xy) {
     }
     ambient /= max(ambientWeight, 0.001);
     float ambientFlow = 0.72 + 0.28 * fbm(p * 1.35 + float2(t * 0.7, -t * 0.45));
-    float blend = clamp(uAmbientAmount * ambientFlow * 0.74, 0.0, 0.72);
+    float blend = clamp(uAmbientAmount * ambientFlow * 0.86, 0.0, 0.82);
     col = mix(col, ambient * 1.08, blend);
 
     // A very faint grain hides the steps between neighbouring shades.
-    return mix(uBase, col, 0.62) + (hash(xy) - 0.5) / 255.0;
+    return mix(uBase, col, 0.80) + (hash(xy) - 0.5) / 255.0;
 }
 
 float roundBox(float2 p, float2 hs, float radius) {
