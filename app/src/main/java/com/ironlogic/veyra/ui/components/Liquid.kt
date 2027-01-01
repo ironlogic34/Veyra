@@ -343,6 +343,27 @@ fun LiquidBackground(palette: LiquidPalette, speed: Float, modifier: Modifier = 
                         center,
                     )
                 }
+                // Older devices use the same sampled video palette, diffused as moving liquid pools.
+                if (LiquidState.ambientAmount > 0.01f) {
+                    LiquidState.ambientColors.forEachIndexed { i, color ->
+                        val point = LiquidState.ambientPositions[i]
+                        val drift = 0.035f * sin(t * 0.7f + i * 1.4f)
+                        val center = Offset(
+                            (point.x + drift).coerceIn(-0.1f, 1.1f) * size.width,
+                            (point.y - drift * 0.6f).coerceIn(-0.1f, 1.1f) * size.height,
+                        )
+                        val ambientRadius = size.maxDimension * 0.34f
+                        drawCircle(
+                            Brush.radialGradient(
+                                listOf(color.copy(alpha = 0.34f * LiquidState.ambientAmount), Color.Transparent),
+                                center,
+                                ambientRadius,
+                            ),
+                            ambientRadius,
+                            center,
+                        )
+                    }
+                }
             }
         }
     }
