@@ -564,7 +564,12 @@ private fun AboutPage(vm: VeyraViewModel) {
             color = VeyraColors.TextSecondary,
             fontSize = 13.sp,
         )
-        if (vm.settings.godMode) VeyraChip("God mode", { vm.godOpen = true }, icon = VIcon.Wand)
+        Chips {
+            VeyraChip("Open vault", {
+                vm.vaultAsked = true
+            }, icon = VIcon.Lock, selected = true)
+            if (vm.settings.godMode) VeyraChip("God mode", { vm.godOpen = true }, icon = VIcon.Wand)
+        }
     }
     Card("Backup", "Settings, progress, tags, comments, pins and drawings in one file. Not the videos or songs.") {
         Chips {
