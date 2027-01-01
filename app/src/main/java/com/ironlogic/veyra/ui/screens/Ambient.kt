@@ -153,8 +153,8 @@ private class Liquid {
         shader.setFloatUniform("time", flow.time)
         shader.setFloatUniform("strength", strength * flow.shown)
         shader.setFloatUniform("reach", reach)
-        shader.setFloatUniform("wave", 24f * density)
-        shader.setFloatUniform("unit", 90f * density)
+        shader.setFloatUniform("wave", 68f * density)
+        shader.setFloatUniform("unit", 76f * density)
         shader.setFloatUniform("spot", spots(box))
         shader.setFloatUniform("tint", flow.tint)
         drawRect(brush, Offset(-outset, -outset), Size(size.width + outset * 2, size.height + outset * 2))
@@ -228,7 +228,7 @@ internal fun AmbientGlow(
             if (frame < 0f || flow.shown <= 0.01f) return@drawBehind
             val rect = box() ?: return@drawBehind
             val strength = settings.ambientStrength.coerceIn(0f, 1f)
-            val reach = max(size.width, size.height) * (0.06f + 0.3f * settings.ambientSpread)
+            val reach = max(size.width, size.height) * (0.14f + 0.56f * settings.ambientSpread)
             if (Build.VERSION.SDK_INT >= 33 && liquid != null) {
                 with(liquid) { draw(flow, rect, strength, reach, outsetDp * density) }
             } else {
@@ -274,8 +274,11 @@ half4 main(float2 p) {
     float2 w = p + push * wave * 2.0;
 
     float2 mid = (box.xy + box.zw) * 0.5;
-    float2 d = abs(w - mid) - (box.zw - box.xy) * 0.5;
-    float dist = length(max(d, float2(0.0))) + min(max(d.x, d.y), 0.0);
+    float2 halfSize = (box.zw - box.xy) * 0.5;
+    // Rounded-rectangle distance keeps the colour field following curved video corners.
+    float radius = min(min(halfSize.x, halfSize.y) * 0.22, unit * 0.55);
+    float2 d = abs(w - mid) - halfSize + radius;
+    float dist = length(max(d, float2(0.0))) + min(max(d.x, d.y), 0.0) - radius;
     float away = max(dist, 0.0);
 
     float3 sum = float3(0.0);
@@ -292,12 +295,12 @@ half4 main(float2 p) {
     // Rings that travel outwards, bent by the noise so they never look like circles.
     float ripple = sin(away / (unit * 0.2) - time * 2.2 + fbm(q * 1.6 - time * 0.12) * 9.0);
     ripple = 0.5 + 0.5 * ripple;
-    float fade = reach * (0.7 + 0.75 * fbm(q * 1.4 + float2(0.0, time * 0.25)));
-    float glow = exp(-away / fade) * (0.62 + 0.55 * ripple * ripple);
-    float rim = exp(-away / (reach * 0.14));
+    float fade = reach * (0.9 + 0.95 * fbm(q * 1.4 + float2(0.0, time * 0.25)));
+    float glow = exp(-away / fade) * (0.78 + 0.72 * ripple * ripple);
+    float rim = exp(-away / (reach * 0.22));
 
-    float alpha = clamp(strength * (glow + rim * 0.45), 0.0, 1.0);
-    float3 rgb = clamp(colour * (0.95 + 0.25 * ripple + 0.35 * rim), 0.0, 1.0);
+    float alpha = clamp(strength * (glow + rim * 0.62), 0.0, 1.0);
+    float3 rgb = clamp(colour * (1.05 + 0.34 * ripple + 0.42 * rim), 0.0, 1.0);
     return half4(half3(rgb * alpha), half(alpha));
 }
 """
