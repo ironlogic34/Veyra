@@ -171,7 +171,7 @@ fun SideRail(
     modifier: Modifier = Modifier,
 ) {
     val width by animateDpAsState(
-        targetValue = if (expanded) 176.dp else 68.dp,
+        targetValue = if (expanded) 190.dp else 82.dp,
         animationSpec = Motion.spatial(),
         label = "railWidth",
     )
@@ -204,8 +204,8 @@ fun SideRail(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Column(
                 modifier = Modifier
@@ -292,7 +292,7 @@ private fun RailItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(52.dp)
             .veyraTouch(shape, onClick = onClick)
             .background(back, shape)
             .padding(horizontal = 12.dp),
