@@ -7,8 +7,12 @@ object Rhythm {
 
     /** [taps] are the times of the latest taps in milliseconds, oldest first. */
     fun matches(taps: List<Long>): Boolean {
-        if (taps.size < 4) return false
-        val (a, b, c, d) = taps.takeLast(4)
-        return b - a in 1..QUICK && c - b in PAUSE && d - c in 1..QUICK
+        // The documented knock is five taps: quick, quick, pause, quick, quick.
+        if (taps.size < 5) return false
+        val (a, b, c, d, e) = taps.takeLast(5)
+        return b - a in 1..QUICK &&
+            c - b in 1..QUICK &&
+            d - c in PAUSE &&
+            e - d in 1..QUICK
     }
 }
