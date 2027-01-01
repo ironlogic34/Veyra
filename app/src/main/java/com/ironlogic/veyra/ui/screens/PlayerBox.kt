@@ -339,7 +339,10 @@ fun VideoPlayerBox(
     }
 
     val fullscreenOrPage = fullscreen || onBack != null
-    BoxWithConstraints(modifier = modifier.clipToBounds().background(Color.Black)) {
+    val showAmbientBackground = settings.ambientGlow && player.current != null && !player.audioOnly && !vm.inPip
+    BoxWithConstraints(
+        modifier = modifier.clipToBounds().background(if (showAmbientBackground) Color.Transparent else Color.Black),
+    ) {
         val original = vm.aspectMode == AspectMode.Original && player.videoWidth > 0 && player.videoHeight > 0
         val videoModifier = if (original) {
             // Real pixel size, centred; only ever shrunk to fit, never enlarged.
@@ -354,23 +357,7 @@ fun VideoPlayerBox(
         AmbientSampler(vm) { viewRef[0] }
         // Ambient lighting must not shrink the video into a rectangular frame.
         val frame = 1f
-        val fills = vm.aspectMode == AspectMode.Fill || vm.aspectMode == AspectMode.Stretch
-        // The tablet already owns one full-screen ambient field; do not stack a second one
-        // inside the player. Phones keep the local player field.
-        if (!tablet) {
-            AmbientGlow(vm, Modifier.fillMaxSize()) {
-                val vw = player.videoWidth.toFloat()
-                val vh = player.videoHeight.toFloat()
-                if (vw <= 0f || vh <= 0f) return@AmbientGlow null
-                var scale = minOf(size.width / vw, size.height / vh)
-                if (original) scale = minOf(scale, 1f)
-                val w = if (fills) size.width else vw * scale
-                val h = if (fills) size.height else vh * scale
-                androidx.compose.ui.geometry.Rect(
-                    (size.width - w) / 2f, (size.height - h) / 2f, (size.width + w) / 2f, (size.height + h) / 2f,
-                )
-            }
-        }
+        // Ambient colours are rendered by the shared app background, not a player overlay.
 
         AndroidView(
             modifier = videoModifier.graphicsLayer {
@@ -383,6 +370,8 @@ fun VideoPlayerBox(
                 (LayoutInflater.from(ctx).inflate(R.layout.veyra_player_view, null) as PlayerView)
                     .also {
                         it.player = player.exo
+                        it.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        it.setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         viewRef[0] = it
                     }
             },
