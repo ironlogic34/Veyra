@@ -10,6 +10,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -122,7 +124,7 @@ fun TabletScreen(
         },
         label = "firstPanel",
     )
-    val railWidth by animateDpAsState(if (railExpanded) 176.dp else 68.dp, label = "tabletRail")
+    val railWidth by animateDpAsState(if (railExpanded) 190.dp else 82.dp, label = "tabletRail")
     val leftWidth = if (isVideo) railWidth + 10.dp + firstWidth else railWidth
     // The tablet has its own live search, so no filter is left over from the phone layout.
     LaunchedEffect(Unit) { vm.videoQuery = "" }
