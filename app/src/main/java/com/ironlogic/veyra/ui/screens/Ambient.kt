@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.view.TextureView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.media3.ui.PlayerView
 import com.ironlogic.veyra.VeyraViewModel
@@ -60,7 +61,14 @@ internal fun AmbientSampler(vm: VeyraViewModel, view: () -> PlayerView?) {
                         bitmap.getPixels(pixels, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
                         val colors = vivid(pixels, invert)
                         vm.ambient = AmbientColors(colors)
-                        LiquidState.offerAmbient(colors)
+                        LiquidState.offerAmbient(
+                            colors,
+                            edgePositions(
+                                texture,
+                                LiquidState.width.coerceAtLeast(1f),
+                                LiquidState.height.coerceAtLeast(1f),
+                            ),
+                        )
                     }
                 }
                 attempts++
@@ -70,6 +78,26 @@ internal fun AmbientSampler(vm: VeyraViewModel, view: () -> PlayerView?) {
             bitmap.recycle()
         }
     }
+}
+
+/** Maps the twelve samples to the real video frame, in whole-window normalized coordinates. */
+private fun edgePositions(texture: TextureView, screenWidth: Float, screenHeight: Float): List<Offset> {
+    val location = IntArray(2)
+    texture.getLocationInWindow(location)
+    val left = location[0].toFloat()
+    val top = location[1].toFloat()
+    val width = texture.width.toFloat().coerceAtLeast(1f)
+    val height = texture.height.toFloat().coerceAtLeast(1f)
+    fun point(x: Float, y: Float) = Offset(
+        ((left + width * x) / screenWidth).coerceIn(-0.25f, 1.25f),
+        ((top + height * y) / screenHeight).coerceIn(-0.25f, 1.25f),
+    )
+    return listOf(
+        point(0.125f, 0f), point(0.375f, 0f), point(0.625f, 0f), point(0.875f, 0f),
+        point(1f, 0.25f), point(1f, 0.75f),
+        point(0.875f, 1f), point(0.625f, 1f), point(0.375f, 1f), point(0.125f, 1f),
+        point(0f, 0.75f), point(0f, 0.25f),
+    )
 }
 
 /** Pulls regional colours apart in hue and brightness without turning grey scenes neon. */
