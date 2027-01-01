@@ -355,18 +355,21 @@ fun VideoPlayerBox(
         // Ambient lighting must not shrink the video into a rectangular frame.
         val frame = 1f
         val fills = vm.aspectMode == AspectMode.Fill || vm.aspectMode == AspectMode.Stretch
-        AmbientGlow(vm, Modifier.fillMaxSize()) {
-            val vw = player.videoWidth.toFloat()
-            val vh = player.videoHeight.toFloat()
-            if (vw <= 0f || vh <= 0f) return@AmbientGlow null
-            var scale = minOf(size.width / vw, size.height / vh)
-            if (original) scale = minOf(scale, 1f)
-            // Follow the actual video bounds; the shader diffuses colour beyond these edges.
-            val w = (if (fills) size.width else vw * scale) * frame
-            val h = (if (fills) size.height else vh * scale) * frame
-            androidx.compose.ui.geometry.Rect(
-                (size.width - w) / 2f, (size.height - h) / 2f, (size.width + w) / 2f, (size.height + h) / 2f,
-            )
+        // The tablet already owns one full-screen ambient field; do not stack a second one
+        // inside the player. Phones keep the local player field.
+        if (!tablet) {
+            AmbientGlow(vm, Modifier.fillMaxSize()) {
+                val vw = player.videoWidth.toFloat()
+                val vh = player.videoHeight.toFloat()
+                if (vw <= 0f || vh <= 0f) return@AmbientGlow null
+                var scale = minOf(size.width / vw, size.height / vh)
+                if (original) scale = minOf(scale, 1f)
+                val w = if (fills) size.width else vw * scale
+                val h = if (fills) size.height else vh * scale
+                androidx.compose.ui.geometry.Rect(
+                    (size.width - w) / 2f, (size.height - h) / 2f, (size.width + w) / 2f, (size.height + h) / 2f,
+                )
+            }
         }
 
         AndroidView(
