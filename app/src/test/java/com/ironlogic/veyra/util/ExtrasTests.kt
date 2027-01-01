@@ -60,8 +60,9 @@ class ExtrasTests {
 
     @Test
     fun onlyTheSecretKnockOpens() {
-        assertTrue(Rhythm.matches(listOf(0L, 200L, 1200L, 1400L)))
-        assertFalse(Rhythm.matches(listOf(0L, 200L, 400L, 600L)))
+        assertTrue(Rhythm.matches(listOf(0L, 160L, 320L, 1320L, 1480L)))
+        assertFalse(Rhythm.matches(listOf(0L, 160L, 320L, 1320L)))
+        assertFalse(Rhythm.matches(listOf(0L, 200L, 400L, 600L, 800L)))
         assertFalse(Rhythm.matches(listOf(0L, 200L, 1200L)))
     }
 
