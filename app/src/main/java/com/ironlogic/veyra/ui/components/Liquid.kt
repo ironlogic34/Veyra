@@ -97,6 +97,8 @@ object LiquidState {
     var ambientColors by mutableStateOf(List(12) { Color.Black })
     var ambientPositions by mutableStateOf(defaultAmbientPositions())
     var ambientAmount by mutableFloatStateOf(0f)
+    var ambientStrength by mutableFloatStateOf(0.72f)
+    var ambientSpread by mutableFloatStateOf(1f)
 
     private var targetAmbient = List(12) { Color.Black }
     private var targetPositions = defaultAmbientPositions()
@@ -150,6 +152,7 @@ uniform float3 uBase;
 uniform float3 uAmbient[12];
 uniform float2 uAmbientPos[12];
 uniform float uAmbientAmount;
+uniform float uAmbientSpread;
 
 // No sin() here: with large arguments it loses precision on some phone graphics chips and the
 // noise breaks into straight lines.
@@ -199,7 +202,7 @@ float3 liquid(float2 xy) {
     float3 ambient = float3(0.0);
     float ambientWeight = 0.0;
     for (int i = 0; i < 12; i++) {
-        float2 delta = (uv - uAmbientPos[i]) * float2(1.15, 1.15);
+        float2 delta = (uv - uAmbientPos[i]) * float2(1.15, 1.15) / max(uAmbientSpread, 0.3);
         float weight = 1.0 / (dot(delta, delta) + 0.035);
         weight *= weight;
         ambient += uAmbient[i] * weight;
@@ -269,7 +272,8 @@ private fun setColors(shader: RuntimeShader) {
         positions[i * 2 + 1] = position.y
     }
     shader.setFloatUniform("uAmbientPos", positions)
-    shader.setFloatUniform("uAmbientAmount", LiquidState.ambientAmount)
+    shader.setFloatUniform("uAmbientAmount", LiquidState.ambientAmount * LiquidState.ambientStrength)
+    shader.setFloatUniform("uAmbientSpread", 0.4f + LiquidState.ambientSpread * 1.8f)
 }
 
 /**
@@ -277,16 +281,24 @@ private fun setColors(shader: RuntimeShader) {
  * size and stretched up, which keeps it cheap. Below Android 13 it is three drifting blobs.
  */
 @Composable
-fun LiquidBackground(palette: LiquidPalette, speed: Float, modifier: Modifier = Modifier) {
+fun LiquidBackground(
+    palette: LiquidPalette,
+    speed: Float,
+    modifier: Modifier = Modifier,
+    ambientStrength: Float = 0.72f,
+    ambientSpread: Float = 0.5f,
+) {
     val colors = if (palette.colors.size >= 3) {
         palette.colors.map { Color(it) }
     } else {
         listOf(VeyraColors.Violet, VeyraColors.Pink, Color.hsv((VeyraColors.hueNow + 200f).mod(360f), 0.65f, 0.95f))
     }
     val base = VeyraColors.Bg
-    LaunchedEffect(colors, base) {
+    LaunchedEffect(colors, base, ambientStrength, ambientSpread) {
         LiquidState.colors = colors
         LiquidState.base = base
+        LiquidState.ambientStrength = ambientStrength.coerceIn(0f, 1f)
+        LiquidState.ambientSpread = ambientSpread.coerceIn(0f, 1f)
     }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(speed, owner) {
@@ -352,10 +364,13 @@ fun LiquidBackground(palette: LiquidPalette, speed: Float, modifier: Modifier = 
                             (point.x + drift).coerceIn(-0.1f, 1.1f) * size.width,
                             (point.y - drift * 0.6f).coerceIn(-0.1f, 1.1f) * size.height,
                         )
-                        val ambientRadius = size.maxDimension * 0.34f
+                        val ambientRadius = size.maxDimension * (0.22f + 0.36f * LiquidState.ambientSpread)
                         drawCircle(
                             Brush.radialGradient(
-                                listOf(color.copy(alpha = 0.34f * LiquidState.ambientAmount), Color.Transparent),
+                                listOf(
+                                    color.copy(alpha = 0.40f * LiquidState.ambientAmount * LiquidState.ambientStrength),
+                                    Color.Transparent,
+                                ),
                                 center,
                                 ambientRadius,
                             ),
