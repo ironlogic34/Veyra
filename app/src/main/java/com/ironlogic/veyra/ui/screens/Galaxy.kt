@@ -3,7 +3,12 @@ package com.ironlogic.veyra.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +30,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -40,16 +47,57 @@ import com.ironlogic.veyra.util.GalaxyCamera
 import com.ironlogic.veyra.util.GalaxyFile
 import com.ironlogic.veyra.util.GalaxyLayout
 import com.ironlogic.veyra.util.GalaxyMotion
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sqrt
 
 /** Where the camera is heading; it glides there instead of jumping. */
 private class Flight {
     var follow = -1 // the system to keep in the middle, -1 = the whole galaxy
     var distance = 0f // 0 = fit the screen
     var touched = 0f // time of the last touch
+    // How far from the followed system (or the centre) you have slid with your fingers.
+    var offX = 0f
+    var offY = 0f
+    var offZ = 0f
+
+    fun look(system: Int, from: Float) {
+        follow = system
+        distance = from
+        offX = 0f
+        offY = 0f
+        offZ = 0f
+    }
+}
+
+/** Remembers where the fingers left the camera, so that it stays there. */
+private fun keep(camera: GalaxyCamera, flight: Flight, motion: GalaxyMotion, space: Float, goHome: Boolean) {
+    flight.distance = camera.distance
+    // Zooming far out lets go of the system and drifts back to the whole galaxy.
+    if (goHome) {
+        flight.look(-1, camera.distance)
+        return
+    }
+    val i = flight.follow
+    val at = motion.clusterAt
+    val homeX = if (i >= 0) at[i * 3] else 0f
+    val homeY = if (i >= 0) at[i * 3 + 1] else 0f
+    val homeZ = if (i >= 0) at[i * 3 + 2] else 0f
+    // Never slide so far that the galaxy is lost off screen.
+    val far = sqrt(camera.x * camera.x + camera.y * camera.y + camera.z * camera.z)
+    if (far > space * 1.4f) {
+        val pull = space * 1.4f / far
+        camera.x *= pull
+        camera.y *= pull
+        camera.z *= pull
+    }
+    flight.offX = camera.x - homeX
+    flight.offY = camera.y - homeY
+    flight.offZ = camera.z - homeZ
 }
 
 /**
@@ -93,8 +141,9 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
         var last = 0L
         while (true) {
             withFrameNanos { now ->
-                // Bound projection and particle rendering to 30fps on mid-range tablets.
-                if (last != 0L && now - last < 33_000_000L) return@withFrameNanos
+                // 30 frames a second is plenty while it drifts; under your fingers it runs at full rate.
+                val handled = time - flight.touched < 1.5f
+                if (!handled && last != 0L && now - last < 33_000_000L) return@withFrameNanos
                 val seconds = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
                 last = now
                 val next = time + seconds
@@ -102,11 +151,12 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
                 val k = 1f - exp(-seconds * 3.5f)
                 val follow = flight.follow
                 val at = motion.clusterAt
-                camera.x += ((if (follow >= 0) at[follow * 3] else 0f) - camera.x) * k
-                camera.y += ((if (follow >= 0) at[follow * 3 + 1] else 0f) - camera.y) * k
-                camera.z += ((if (follow >= 0) at[follow * 3 + 2] else 0f) - camera.z) * k
+                camera.x += ((if (follow >= 0) at[follow * 3] else 0f) + flight.offX - camera.x) * k
+                camera.y += ((if (follow >= 0) at[follow * 3 + 1] else 0f) + flight.offY - camera.y) * k
+                camera.z += ((if (follow >= 0) at[follow * 3 + 2] else 0f) + flight.offZ - camera.z) * k
                 val goal = if (flight.distance > 0f) flight.distance else lens[1]
-                if (goal > 0f) camera.distance += (goal - camera.distance) * k
+                // Eased by ratio, so flying in and out feels the same speed at every depth.
+                if (goal > 0f) camera.distance *= (goal / camera.distance).pow(k)
                 // Left alone, the galaxy slowly turns by itself.
                 if (next - flight.touched > 2f) camera.yaw += seconds * 0.045f
                 time = next
@@ -136,10 +186,14 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
             if (peer != null) {
                 VeyraChip(peer.name, { remote = true; stream.browse(peer) }, selected = showRemote)
             }
-            VeyraChip("Fit", {
-                flight.follow = -1
-                flight.distance = 0f
-            })
+            VeyraChip("Fit", { flight.look(-1, 0f) })
+            fun step(factor: Float) {
+                val from = if (flight.distance > 0f) flight.distance else lens[1]
+                flight.distance = (from / factor).coerceIn(lens[0] / 6f, lens[1] * 2f)
+                flight.touched = time
+            }
+            VeyraChip("−", { step(1f / 1.6f) })
+            VeyraChip("+", { step(1.6f) })
         }
         BoxWithConstraints(Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp))) {
             val width = constraints.maxWidth.toFloat()
@@ -182,12 +236,45 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
                 Modifier
                     .fillMaxSize()
                     .pointerInput(camera, flight) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            flight.touched = time
-                            camera.yaw -= pan.x * 0.005f
-                            camera.pitch = (camera.pitch + pan.y * 0.004f).coerceIn(0.08f, 1.45f)
-                            val from = if (flight.distance > 0f) flight.distance else lens[1]
-                            flight.distance = (from / zoom).coerceIn(60f, max(lens[1] * 1.8f, 120f))
+                        // One finger turns the galaxy. Two zoom towards the fingers and slide it.
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var moving = false
+                            var two = false
+                            var travelled = Offset.Zero
+                            var spread = 1f
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.count { it.pressed }
+                                val pan = event.calculatePan()
+                                val zoom = event.calculateZoom()
+                                if (pressed >= 2) two = true
+                                if (!moving) {
+                                    travelled += pan
+                                    spread *= zoom
+                                    val pinched = abs(1f - spread) * event.calculateCentroidSize(useCurrent = false)
+                                    moving = travelled.getDistance() > viewConfiguration.touchSlop ||
+                                        pinched > viewConfiguration.touchSlop
+                                }
+                                if (!moving) continue
+                                flight.touched = time
+                                if (pressed >= 2) {
+                                    val fingers = event.calculateCentroid(useCurrent = false)
+                                    if (fingers != Offset.Unspecified) {
+                                        camera.zoomAbout(
+                                            zoom, fingers.x - size.width / 2f, fingers.y - size.height / 2f,
+                                            lens[0], lens[0] / 6f, lens[1] * 2f,
+                                        )
+                                        camera.drag(pan.x, pan.y, lens[0])
+                                        keep(camera, flight, latestMotion, space, zoom < 1f && camera.distance > lens[1] * 0.85f)
+                                    }
+                                } else if (!two) {
+                                    // A finger left over after a pinch does not spin the view.
+                                    camera.yaw -= pan.x * 0.005f
+                                    camera.pitch = (camera.pitch + pan.y * 0.004f).coerceIn(0.08f, 1.45f)
+                                }
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            } while (event.changes.any { it.pressed })
                         }
                     }
                     .pointerInput(camera, flight) {
@@ -227,9 +314,9 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
                                 }
                             }
                             if (system >= 0) {
-                                flight.follow = system
-                                flight.distance = latest.clusters[system].radius * lens[0] /
+                                val close = latest.clusters[system].radius * lens[0] /
                                     (min(size.width, size.height) * 0.42f)
+                                flight.look(system, close.coerceIn(lens[0] / 6f, lens[1] * 2f))
                             }
                         }
                     },
@@ -271,7 +358,8 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
                             val x = cx + kotlin.math.cos(angle) * orbitRadius
                             val y = cy + kotlin.math.sin(angle) * orbitRadius * 0.09f
                             val z = cz + kotlin.math.sin(angle) * orbitRadius
-                            if (camera.project(x, y, z, focal, midX, midY, spot)) {
+                            // Points right at the lens would shoot lines across the whole screen.
+                            if (camera.project(x, y, z, focal, midX, midY, spot) && spot[2] < 12f) {
                                 if (started) orbitPath.lineTo(spot[0], spot[1])
                                 else {
                                     orbitPath.moveTo(spot[0], spot[1])
@@ -287,8 +375,10 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
                         paper.drawPath(orbitPath, orbitPaint)
 
                         if (!camera.project(cx, cy, cz, focal, midX, midY, spot)) return@forEachIndexed
+                        // Up close a system's halo would wash out the screen, so it fades instead.
+                        val wide = size.maxDimension * 0.6f
                         val r = c.radius * spot[2]
-                        stamp.draw(paper, sprites[3], spot[0], spot[1], r, 0.28f)
+                        stamp.draw(paper, sprites[3], spot[0], spot[1], min(r, wide), 0.28f * min(1f, wide / r))
                         stamp.draw(paper, sprites[2], spot[0], spot[1], (22f * spot[2]).coerceIn(5f * density, 26f * density), 0.9f)
                     }
 
@@ -336,7 +426,7 @@ fun GalaxyScreen(vm: VeyraViewModel, bottomPadding: androidx.compose.ui.unit.Dp,
                 )
             }
             Text(
-                "${files.count { !it.audio }} videos · ${files.count { it.audio }} audio · drag to turn, pinch to fly",
+                "${files.count { !it.audio }} videos · ${files.count { it.audio }} audio · drag to turn, pinch to zoom",
                 color = Color.White.copy(alpha = 0.75f),
                 fontSize = 11.sp,
                 modifier = Modifier

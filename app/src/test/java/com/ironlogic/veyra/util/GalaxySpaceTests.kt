@@ -57,6 +57,44 @@ class GalaxySpaceTests {
     }
 
     @Test
+    fun zoomingKeepsWhatIsUnderTheFingersInPlace() {
+        val camera = GalaxyCamera()
+        camera.distance = 800f
+        val out = FloatArray(3)
+        // A point level with the target, as seen 120 px right and 80 px above the middle.
+        camera.move(120f * 800f / 1000f, 80f * 800f / 1000f)
+        val px = camera.x
+        val py = camera.y
+        val pz = camera.z
+        camera.x = 0f
+        camera.y = 0f
+        camera.z = 0f
+        camera.project(px, py, pz, 1000f, 400f, 300f, out)
+        assertEquals(520f, out[0], 0.1f)
+        assertEquals(220f, out[1], 0.1f)
+        camera.zoomAbout(2f, 120f, -80f, 1000f, 10f, 5000f)
+        assertEquals(400f, camera.distance, 0.01f)
+        camera.project(px, py, pz, 1000f, 400f, 300f, out)
+        assertEquals(520f, out[0], 0.1f)
+        assertEquals(220f, out[1], 0.1f)
+    }
+
+    @Test
+    fun draggingMovesTheSceneWithTheFingersAndZoomStopsAtItsLimits() {
+        val camera = GalaxyCamera()
+        camera.distance = 500f
+        val out = FloatArray(3)
+        camera.drag(50f, 30f, 1000f)
+        camera.project(0f, 0f, 0f, 1000f, 400f, 300f, out)
+        assertEquals(450f, out[0], 0.1f)
+        assertEquals(330f, out[1], 0.1f)
+        camera.zoomAbout(100f, 0f, 0f, 1000f, 200f, 900f)
+        assertEquals(200f, camera.distance, 0.01f)
+        camera.zoomAbout(0.001f, 0f, 0f, 1000f, 200f, 900f)
+        assertEquals(900f, camera.distance, 0.01f)
+    }
+
+    @Test
     fun lookingDownRaisesWhatIsFurtherAway() {
         val camera = GalaxyCamera()
         camera.yaw = 0f

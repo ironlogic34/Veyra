@@ -110,6 +110,16 @@ class VaultStore(private val context: Context) {
     fun originalExists(entry: VaultEntry): Boolean =
         runCatching { sizeOf(Uri.parse(entry.original)) == entry.sizeBytes }.getOrDefault(false)
 
+    /** True only when Android says there is no such file any more. */
+    fun originalIsGone(entry: VaultEntry): Boolean = try {
+        context.contentResolver.openFileDescriptor(Uri.parse(entry.original), "r")?.close()
+        false
+    } catch (_: java.io.FileNotFoundException) {
+        true
+    } catch (_: Exception) {
+        false
+    }
+
     /** Puts the file back among your videos and returns the id it has there. */
     suspend fun copyOut(entry: VaultEntry, progress: (Int) -> Unit): Long {
         val resolver = context.contentResolver

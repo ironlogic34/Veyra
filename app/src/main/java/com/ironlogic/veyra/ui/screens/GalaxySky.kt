@@ -15,6 +15,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -151,15 +152,22 @@ internal class GalaxySky(private val radius: Float) {
 
         if (camera.project(0f, 0f, 0f, focal, midX, midY, spot)) {
             val s = spot[2]
-            stamp.draw(canvas, haze, spot[0], spot[1], radius * 0.95f * s, 0.62f)
-            stamp.draw(canvas, heart, spot[0], spot[1], radius * 0.34f * s, 0.72f)
-            stamp.draw(canvas, heart, spot[0], spot[1], radius * 0.13f * s, 0.95f)
+            fun core(sprite: Bitmap, size: Float, alpha: Float) {
+                // Zoomed right in, the core dims so the stars stay readable.
+                val r = radius * size * s
+                val most = big * size
+                stamp.draw(canvas, sprite, spot[0], spot[1], min(r, most), alpha * min(1f, most * 1.5f / r))
+            }
+            core(haze, 0.95f, 0.62f)
+            core(heart, 0.34f, 0.72f)
+            core(heart, 0.13f, 0.95f)
         }
 
         dustCount.fill(0)
         for (i in 0 until DUST) {
             val r = dustR[i]
-            val a = dustA[i] + time * (0.025f + 0.03f / (0.3f + r / radius))
+            // Same speed as the arms: any difference winds the spiral into plain rings.
+            val a = dustA[i] + time * SPIN
             if (!camera.project(r * cos(a), dustY[i], r * sin(a), focal, midX, midY, spot)) continue
             if (spot[0] < 0f || spot[0] > width || spot[1] < 0f || spot[1] > height) continue
             val band = ((r / (radius * 1.4f)) * BANDS).toInt().coerceIn(0, BANDS - 1) * 2 + (i and 1)
@@ -194,12 +202,12 @@ internal class GalaxySky(private val radius: Float) {
                 val t = step / 160f
                 val r = radius * (0.045f + 1.24f * t)
                 val angle = arm * (2f * PI.toFloat() / 3f) +
-                    ln(0.045f + t) * 2.4f + time * 0.026f
+                    ln(0.045f + t) * 2.4f + time * SPIN
                 val y = sin(t * PI.toFloat() * 2.6f + arm) * radius * 0.045f
                 if (camera.project(
                         r * cos(angle), y, r * sin(angle),
                         focal, midX, midY, spot,
-                    )
+                    ) && spot[2] < 12f
                 ) {
                     if (started) armPath.lineTo(spot[0], spot[1])
                     else {
@@ -264,6 +272,7 @@ internal class GalaxySky(private val radius: Float) {
         const val DUST = 6200
         const val ARMS = 3
         const val BANDS = 4
+        const val SPIN = 0.026f
 
         /** Warm at the heart, then violet, blue and pink towards the rim. */
         val COLOURS = intArrayOf(0xFFFFE2B8.toInt(), 0xFFB79CFF.toInt(), 0xFF6FB6FF.toInt(), 0xFFFF7FC3.toInt())

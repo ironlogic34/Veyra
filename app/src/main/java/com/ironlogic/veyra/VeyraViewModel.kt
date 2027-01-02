@@ -1136,11 +1136,17 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
             getApplication<Application>(), "vault:${item.id}", item.title,
             { progress -> vault.copyIn(original, progress) },
         ) { result ->
+            // Taken out again while it was copying: throw the copy away and touch nothing else.
+            val wanted = item.id.toString() in settings.vaultIds
             result.onSuccess {
-                vault.put(it)
-                askRemoveOriginal(it)
+                if (wanted) {
+                    vault.put(it)
+                    askRemoveOriginal(it)
+                } else {
+                    vault.discard(it)
+                }
             }.onFailure {
-                showMessage("Could not copy it. Hidden inside Veyra only")
+                if (wanted) showMessage("Could not copy it. Hidden inside Veyra only")
             }
         }
         if (started) showMessage("Moving to the vault. Allow Android to delete the original")
@@ -1148,6 +1154,12 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun askRemoveOriginal(entry: VaultEntry) {
         if (Build.VERSION.SDK_INT < 30 || entry.moved) return
+        // Veyra was closed while Android was asking, and the answer was yes.
+        if (vault.originalIsGone(entry)) {
+            vault.put(entry.copy(moved = true))
+            showMessage("In the vault. Other apps cannot see it now")
+            return
+        }
         // One system question at a time.
         if (pendingWrite != null) {
             showMessage("Copied. Open the vault to finish hiding it")
@@ -1178,6 +1190,7 @@ class VeyraViewModel(app: Application) : AndroidViewModel(app) {
         player.forget(item.id)
         val entry = vault.entry(item.id)
         if (entry == null) {
+            Transfers.cancel("vault:${item.id}")
             settings.vaultIds = settings.vaultIds - item.id.toString()
             refreshContinue()
             showMessage("Back in the library")

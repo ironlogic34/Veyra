@@ -232,7 +232,8 @@ fun VeyraApp(vm: VeyraViewModel) {
 
     val liquid = vm.settings.backgroundStyle == BackgroundStyle.Liquid
     val playerVisible = vm.fullscreen || onPlayerPage ||
-        (useTabletLayout && vm.destination == Destination.Video) || vm.destination == Destination.Study
+        (useTabletLayout && (vm.destination == Destination.Video || vm.destination == Destination.Stream)) ||
+        vm.destination == Destination.Study
     val videoAmbient = vm.settings.ambientGlow && vm.player.current != null && !vm.player.audioOnly &&
         !vm.inPip && playerVisible
     val unifiedBackground = liquid || videoAmbient
@@ -255,7 +256,8 @@ fun VeyraApp(vm: VeyraViewModel) {
     CompositionLocalProvider(LocalButtonRadius provides vm.settings.buttonRadius, LocalGlass provides glass) {
         Box(Modifier.fillMaxSize().then(background)) {
             Box(Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier)) {
-            if (unifiedBackground && !vm.inPip) {
+            // Full screen covers the background completely unless the video's colours are showing.
+            if (unifiedBackground && !vm.inPip && (!vm.fullscreen || videoAmbient)) {
                 LiquidBackground(
                     vm.settings.liquidPalette,
                     vm.settings.liquidSpeed,
@@ -279,8 +281,10 @@ fun VeyraApp(vm: VeyraViewModel) {
                     stack = vm.stack,
                     onBack = { vm.pop() },
                     gestureEnabled = !vm.playerLocked,
-                    pageBackground = { route ->
-                        if (unifiedBackground && (route == Route.Home || route == Route.Player)) Modifier else background
+                    pageBackground = { route, moving ->
+                        // A see-through player page would show the home page through it mid-swipe.
+                        val clear = route == Route.Home || (route == Route.Player && !moving)
+                        if (unifiedBackground && clear) Modifier else background
                     },
                     modifier = Modifier.fillMaxSize(),
                 ) { route ->

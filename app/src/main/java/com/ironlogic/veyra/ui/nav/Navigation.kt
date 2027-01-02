@@ -333,7 +333,7 @@ fun SwipeBackHost(
     stack: List<Route>,
     onBack: () -> Unit,
     gestureEnabled: Boolean,
-    pageBackground: (Route) -> Modifier,
+    pageBackground: (Route, Boolean) -> Modifier,
     modifier: Modifier = Modifier,
     content: @Composable (Route) -> Unit,
 ) {
@@ -451,7 +451,7 @@ fun SwipeBackHost(
                                 }
                             }
                         }
-                        .then(pageBackground(route)),
+                        .then(pageBackground(route, visible.size > 1)),
                 ) {
                     saved.SaveableStateProvider(route.toString()) { content(route) }
                 }

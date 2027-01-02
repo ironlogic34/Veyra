@@ -567,9 +567,12 @@ private fun AboutPage(vm: VeyraViewModel) {
             fontSize = 13.sp,
         )
         Chips {
-            VeyraChip("Open vault", {
-                vm.vaultAsked = true
-            }, icon = VIcon.Lock, selected = true)
+            // Without a screen lock this button would open the vault for anyone, so only the knock does.
+            val secure = LocalContext.current.getSystemService(android.app.KeyguardManager::class.java)
+                ?.isDeviceSecure == true
+            if (secure) {
+                VeyraChip("Open vault", { vm.vaultAsked = true }, icon = VIcon.Lock, selected = true)
+            }
             if (vm.settings.godMode) VeyraChip("God mode", { vm.godOpen = true }, icon = VIcon.Wand)
         }
     }

@@ -71,6 +71,31 @@ class GalaxyCamera {
     var y = 0f
     var z = 0f
 
+    /** Slides the point being looked at, [right] and [up] as seen on screen, in world units. */
+    fun move(right: Float, up: Float) {
+        val cy = cos(yaw)
+        val sy = sin(yaw)
+        val cp = cos(pitch)
+        val sp = sin(pitch)
+        x += cy * right + sy * sp * up
+        y += -cp * up
+        z += -sy * right + cy * sp * up
+    }
+
+    /**
+     * Moves closer by [factor] (below 1 = away), keeping whatever is under the fingers under the
+     * fingers. [sx] and [sy] are where they are, in pixels from the middle of the screen.
+     */
+    fun zoomAbout(factor: Float, sx: Float, sy: Float, focal: Float, nearest: Float, farthest: Float) {
+        val next = (distance / factor).coerceIn(nearest, farthest)
+        val shift = (distance - next) / focal
+        move(sx * shift, -sy * shift)
+        distance = next
+    }
+
+    /** Drags the scene along with two fingers that moved by ([px], [py]) pixels. */
+    fun drag(px: Float, py: Float, focal: Float) = move(-px * distance / focal, py * distance / focal)
+
     /**
      * Where a point lands on screen. Writes screen x, screen y and the size of one world unit there
      * into [out] and returns false when the point is behind the camera. [focal] is the lens length
